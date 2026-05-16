@@ -1,0 +1,78 @@
+#pragma once
+
+#include <Preferences.h>
+#include "basicvehicle.h"
+
+/* ===================== PIN CONFIG ===================== */
+
+#define SOC_GPIO_PIN_ELRS_CONS_RX 18
+#define SOC_GPIO_PIN_ELRS_CONS_TX 19
+
+#define SOC_GPIO_PIN_ELRS_MAV_RX 20
+#define SOC_GPIO_PIN_ELRS_MAV_TX 21
+
+// SPI
+#define SOC_GPIO_PIN_ELRS_MOSI 4
+#define SOC_GPIO_PIN_ELRS_MISO 5
+#define SOC_GPIO_PIN_ELRS_SCK 6
+#define SOC_GPIO_PIN_ELRS_SS 7
+
+// LR1121
+#define SOC_GPIO_PIN_ELRS_BUSY 3
+#define SOC_GPIO_PIN_ELRS_RST 2 // 10
+#define SOC_GPIO_PIN_ELRS_DIO9 1
+
+// misc.
+#define SOC_GPIO_PIN_ELRS_LED SOC_UNUSED_PIN // 2
+#define SOC_GPIO_PIN_ELRS_PIXEL 8
+#define SOC_GPIO_PIN_ELRS_BUTTON 9
+#define SOC_GPIO_PIN_ELRS_ANT_SW 10 // XR3 only
+#define SOC_GPIO_PIN_ELRS_BATTERY 0 // NC
+
+
+#define RADIO_MAX_PACKET_SIZE 64 // this should be enough for fanet(15) and falarm((24paylod+2crc)*2)
+#define RADIO_QUEUE_SIZE 16
+
+#define MAVLINK_SYS_ID   1
+#define MAVLINK_COMP_ID  1
+
+// enable/disable FANET packet forwarding
+// Though softrf has it enabled, we disable it,
+// because only local devices should be hearing us
+#define FANET_ENABLE_PACKET_FORWARDING 0
+
+// For unregistered Devices/Manufacturers: Set the Manufacturer to 0xFC or 0xFD and
+// choose a random ID between 0x0001 and 0xFFFE.
+#define NO_SOFTRF_FANET_VENDOR_ID 0xFCu
+
+#define TRACK_THIS_VEHICLE_ONLINE 0 // set this to 1 to enable online tracking
+#define FALARM_DO_STEALTH_THIS_VEHICLE 0 // set this to 1 to enable stealth mode for this vehicle (no tracking, no altitude info, no aircraft type info)
+
+//#define SERIAL_SPEED 57600
+#define SERIAL_SPEED 115200
+
+#define VEHICLE_CACHE_SIZE 64
+#define VEHICLE_CACHE_TIMEOUT_US 10*60*1e6 // 10 minutes
+
+#define MAXIMUM_VEHICLE_SPEED_MMPS 250000u // 250 m/s or 900 km/h
+
+#define ENABLE_SPEED_FILTER
+
+struct RadioStatistics
+{
+    uint32_t packetsReceived;
+    uint32_t packetsSent;
+    uint32_t invalidLengthPackets;
+    uint32_t invalidPacketTypes;
+    uint32_t invalidCrcPackets;
+    uint32_t flPacketsV6;
+    uint32_t flPacketsV7;
+};
+
+extern RadioStatistics radioStatistics;
+
+extern Preferences prefs;
+
+extern BasicVehicle thisVehicle;
+
+

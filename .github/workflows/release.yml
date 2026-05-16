@@ -1,0 +1,63 @@
+name: Release Firmware
+
+on:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            ~/.cache/pip
+          key: ${{ runner.os }}-pio-${{ hashFiles('platformio.ini') }}
+
+      - name: Install PlatformIO
+        run: pip install platformio
+
+      - name: Build firmware
+        run: pio run -e esp32c3_supermini
+
+      - name: Create firmware package
+        run: |
+          mkdir release
+
+          cp .pio/build/esp32c3_supermini/firmware.bin release/
+          cp .pio/build/esp32c3_supermini/boot_app0.bin release/
+          cp .pio/build/esp32c3_supermini/bootloader.bin release/
+          cp .pio/build/esp32c3_supermini/partitions.bin release/
+
+      - name: Generate checksums
+        run: |
+          cd release
+          sha256sum * > SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release/firmware.bin
+            release/boot_app0.bin
+            release/bootloader.bin
+            release/partitions.bin
+            release/SHA256SUMS.txt
+          generate_release_notes: true

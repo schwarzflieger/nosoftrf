@@ -1,0 +1,48 @@
+name: PlatformIO CI
+
+on:
+  push:
+    branches:
+      - develop
+
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            ~/.cache/pip
+          key: ${{ runner.os }}-pio-${{ hashFiles('platformio.ini') }}
+
+      - name: Install PlatformIO
+        run: pip install platformio
+
+      - name: Build firmware
+        run: pio run -e esp32c3_supermini
+
+      - name: Upload firmware artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: esp32c3-firmware
+          retention-days: 7
+          path: |
+            .pio/build/esp32c3_supermini/firmware.bin
+            .pio/build/esp32c3_supermini/boot_app0.bin
+            .pio/build/esp32c3_supermini/partitions.bin
+            .pio/build/esp32c3_supermini/bootloader.bin

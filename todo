@@ -1,0 +1,22 @@
+- check transmit power levels (if LOW is selected is it really 2dBm? Same for FULL which is 13dBm)
+
+- implement frequnecy regions
+
+- implement frequency hopping for FALARM
+
+- save system time just after the next seconds starts to reduce 'last second jump' packet chance
+
+- automatic wi-fi deactivation after some timeout (like in softrf)
+
+- should geoid_separation be added into FALARM codec? (many GNSS chips already apply geoid correction internally.)
+
+- make these defines as setting in the portal:
+  #define TRACK_THIS_VEHICLE_ONLINE 0      // set this to 1 to enable online tracking
+  #define FALARM_DO_STEALTH_THIS_VEHICLE 0 // set this to 1 to enable stealth mode for this vehicle (no tracking, no altitude info, no aircraft type info)
+  #define FANET_ENABLE_PACKET_FORWARDING;  // softrf has it on, we have if off
+
+- airpline type is fixed to be UAV at the moment. This could be extended later
+
+- LBT for FANET to be spec conformant
+  FANET recommends transmit interval for tracking packets: floor((#neighbors/10 + 1) * 5s)
+
