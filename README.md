@@ -58,7 +58,8 @@ Yes
 
 # So, how do you use `NoSoftRF` yourself?
 I daisy-chain two XR1 receivers: one transmits/receives FANET packets, and the other
-receives only FLARM packets.
+receives only FLARM packets:
+![](images/xr1.daisy.chain.jpg)
 
 # Does `NoSoftRF` support UART passthrough for daisy-chaining on XR1?
 Yes. Just solder another connector to the second UART of the `XR1` and connect
@@ -109,6 +110,10 @@ communicate with the `XR1` flashed with `NoSoftRF`.
 As an example here is screenshot of a server written in python that I run locally
 to show planes on a map (map is blured intentionally):
 [<img src="images/adsb-map.Screenshot_2026-04-29_22-16-20.resized.jpg">](images/adsb-map.Screenshot_2026-04-29_22-16-20.jpg)
+
+# I set Wi-Fi to switch off after 5/10 min but it never switches off
+If a client is connected, Wi-Fi AP will never switch off. Disconnect all clients from
+the AP and it will switch off after configured time out.
 
 # Updating the firmware
 NoSoftRF starts a web portal for changing settings and flashing firmware OTA. If SoftRF
