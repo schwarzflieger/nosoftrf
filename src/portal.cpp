@@ -15,12 +15,11 @@
 // ---------------------------
 WebServer server(80);
 
-String lastButtonStr = emptyString;
-
 String lastUploadStatus = emptyString;
 
 static unsigned long apStartTime = 0;
 
+static int _wifiTimeout_ms = -1;
 
 // =============================
 // Web handlers
@@ -42,6 +41,7 @@ static void handleRoot() {
     int16_t txpower = prefs.getChar("txpower", -1);
     int32_t uartSpeed = prefs.getInt("uartspeed", SERIAL_SPEED);
     int16_t mavlinkVersion = prefs.getChar("mavlinkversion", 2);
+    int16_t wifiTimeOut = prefs.getChar("wifitimeout", 0);
     prefs.end();
 
     if (comProto < 0 || comProto >= (int8_t)CommunicationProtocol::COM_PROTO_NUMBER)
@@ -166,6 +166,30 @@ static void handleRoot() {
     html += "</select>";
     html += "<br/>";
 
+    // wi-fi switch off timeout
+    html += "<label for='wifitimeout'>Wi-Fi Switch Off:</label>";
+    html += "<select name='wifitimeout' id='wifitimeout'>";
+    // never
+    html += "<option value='0'";
+    if (wifiTimeOut == 0) {
+        html += " selected";
+    }
+    html += ">Never</option>";
+    // After 5 minutes
+    html += "<option value='1'";
+    if (wifiTimeOut == 1) {
+        html += " selected";
+    }
+    html += ">after 5 min</option>";
+    // After 10 minutes
+    html += "<option value='2'";
+    if (wifiTimeOut == 2) {
+        html += " selected";
+    }
+    html += ">after 10 min</option>";
+    html += "</select>";
+    html += "<br/>";
+
     html += R"rawliteral(
     <script>
     document.addEventListener('DOMContentLoaded', function() {
@@ -193,10 +217,12 @@ static void handleRoot() {
     html += "<input type='submit' value='Save & Reboot'></form>";
 
     // disable wifi
+#if 0
     html += R"rawliteral(
     <hr>
     <button type="button" onclick="fetch('/wifi_off')">Disable WiFi</button>
     )rawliteral";
+#endif
 
     // JS for POST actions
     html += R"rawliteral(
@@ -320,12 +346,14 @@ static void handleSave() {
     int uartSpeed      = server.arg("uartspeed").toInt();
     int mavlinkVersion = server.arg("mavlinkversion").toInt();
     int comProtocol    = server.arg("comprotocol").toInt();
-Serial.printf("portal com proto to save: %d\r\n", comProtocol);
+    int wifiTimeOut    = server.arg("wifitimeout").toInt();
+
     prefs.begin("settings", false);
     prefs.putChar("radioproto", newProto);
     prefs.putChar("comproto", comProtocol);
     prefs.putChar("txpower", txpower);
     prefs.putInt("uartspeed", uartSpeed);
+    prefs.putChar("wifitimeout", wifiTimeOut);
     if (comProtocol == 0) {
         prefs.putChar("mavlinkversion", mavlinkVersion);
     }
@@ -425,11 +453,36 @@ static void startPortal() {
     server.on("/update", HTTP_POST, handleUpdateFinish, handleUpdateUpload);
     server.on("/wifi_off", handleWiFiOff);
     server.begin();
+
+    prefs.begin("settings", true);
+    int16_t wifiTimeOut = prefs.getChar("wifitimeout", -1);
+    prefs.end();
+    if (wifiTimeOut == 0) {
+        _wifiTimeout_ms = -1;
+    } else if (wifiTimeOut == 1) {
+        _wifiTimeout_ms = 5 * 60 * 1000; // 5 minutes
+    } else if (wifiTimeOut == 2) {
+        _wifiTimeout_ms = 10 * 60 * 1000; // 10 minutes
+    }
+    apStartTime = millis();
 }
 
 void portal_loop()
 {
-  server.handleClient();
+  if (WiFi.getMode() != WIFI_OFF)
+  {
+    server.handleClient();
+
+    int numClients = WiFi.softAPgetStationNum();
+    if (numClients > 0 || _wifiTimeout_ms < 0) {
+        apStartTime = millis();
+    }
+
+    if ( (apStartTime + _wifiTimeout_ms) < millis() )
+    {
+        handleWiFiOff();
+    }
+  }
 }
 
 void portal_init()

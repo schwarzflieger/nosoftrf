@@ -6,8 +6,6 @@
 
 - save system time just after the next seconds starts to reduce 'last second jump' packet chance
 
-- automatic wi-fi deactivation after some timeout (like in softrf)
-
 - should geoid_separation be added into FALARM codec? (many GNSS chips already apply geoid correction internally.)
 
 - make these defines as setting in the portal:
