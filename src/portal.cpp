@@ -477,8 +477,7 @@ void portal_loop()
     if (numClients > 0 || _wifiTimeout_ms < 0) {
         apStartTime = millis();
     }
-
-    if ( (apStartTime + _wifiTimeout_ms) < millis() )
+    else if ( (apStartTime + _wifiTimeout_ms) < millis() )
     {
         handleWiFiOff();
     }
