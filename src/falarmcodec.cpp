@@ -1,5 +1,5 @@
 #include <Arduino.h>
-#include <TimeLib.h>
+#include "epochtime.h"
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>
@@ -556,7 +556,7 @@ bool FalarmCodec::decode_v6(uint8_t* buf, BasicVehicle& out)
     uint32_t key[4];
     int ndx;
     uint8_t pkt_parity=0;
-    uint32_t timestamp = now();
+    uint32_t timestamp = EpochTime::now();
 
     out.address_type = (buf[3] >> 4) & 0x07;
     out.address = ((uint32_t)buf[0]) | ((uint32_t)buf[1] << 8) | ((uint32_t)buf[2] << 16);
@@ -654,7 +654,7 @@ bool FalarmCodec::decode_v7(uint8_t* buf, BasicVehicle& out)
     uint32_t key_v7[4];
 
     uint32_t *wpkt     = (uint32_t *)buf;
-    uint32_t timestamp = (uint32_t) now();
+    uint32_t timestamp = (uint32_t) EpochTime::now();
 
     btea(&wpkt[2], -4, xxtea_key);
 
@@ -841,7 +841,7 @@ bool FalarmCodec::encode(const BasicVehicle& in, RadioPacket& out)
     const uint32_t xxtea_key[4] = LEGACY_KEY5;
     uint32_t key_v7[4];
     uint32_t *wpkt     = (uint32_t *)buf;
-    uint32_t timestamp = (uint32_t) now();
+    uint32_t timestamp = (uint32_t) EpochTime::now();
 
     key_v7[0]          = wpkt[0];
     key_v7[1]          = wpkt[1];

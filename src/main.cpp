@@ -1,5 +1,5 @@
 #include <Arduino.h>
-#include <TimeLib.h>
+#include "epochtime.h"
 #include "globals.h"
 #include "portal.h"
 #include "ws2812.h"
@@ -137,14 +137,6 @@ static BasicVehicle processPacket(const RadioPacket &pkt, RadioMode mode)
   return fpkt;
 }
 
-void adjustSystemTime(uint64_t time_unix_usec)
-{
-    uint32_t newTime = time_unix_usec/1e6;
-    if (newTime != now()) {
-        setTime(newTime);
-    }
-}
-
 void sendHeartbeat()
 {
     static uint32_t prevTime = 0u;
@@ -196,7 +188,7 @@ void receiveMsp()
                 msp_gps_raw_int_t gps_raw_int;
                 if (msp_msg_gps_raw_int_request_decode(&msgin, &gps_raw_int)) {
                     memcpy((void*)&thisVehicle, (const void*)&gps_raw_int, sizeof(msp_gps_raw_int_t));
-                    adjustSystemTime(thisVehicle.time_usec);
+                    EpochTime::setTimeMicros(thisVehicle.time_usec);
                     if (thisVehicle.fix_type > 2) {
                         thisVehicle.valid = true;
                     }
@@ -251,7 +243,7 @@ void receiveMavLink()
                 mavlink_gps_raw_int_t gps_raw_int;
                 mavlink_msg_gps_raw_int_decode(&msgin, &gps_raw_int);
                 memcpy((void*)&thisVehicle, (const void*)&gps_raw_int, sizeof(mavlink_gps_raw_int_t));
-                adjustSystemTime(thisVehicle.time_usec);
+                EpochTime::setTimeMicros(thisVehicle.time_usec);
                 if (thisVehicle.fix_type > 2) {
                     thisVehicle.valid = true;
                 }
@@ -304,7 +296,7 @@ void checkIfCoordsAreValid()
 {
     // if there are no updates from the FC longer than 10 sec then we assume
     // that the coords from the last update aren't valid to transmit anymore
-    if ( (now() - (thisVehicle.time_usec/1e6)) > 10) {
+    if ( (EpochTime::now() - (thisVehicle.time_usec/1e6)) > 10) {
         thisVehicle.valid = false;
     }
 }
@@ -332,7 +324,7 @@ void setup()
 {
   memset(&radioStatistics, 0, sizeof(radioStatistics));
 
-  setTime(0); // reset the system time to 0, it will be updated when we receive the first GPS message with a valid timestamp from the FC
+  EpochTime::setTimeMicros(0); // reset the system time to 0, it will be updated when we receive the first GPS message with a valid timestamp from the FC
 
   prefs.begin("settings", true);
   int16_t radioProto = prefs.getChar("radioproto", -1);
