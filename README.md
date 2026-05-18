@@ -86,20 +86,16 @@ on the transmitter and receiver sides are not equal, the decoded data will be in
 integrity while transmitted over the air. If there is a timestamp mismatch, it is
 not possible to determine whether the decoded packet is correct.
 
-Currently, the Unix epoch time in microseconds sent by the FC is stored only in
-seconds. This introduces a 1-second overlap window. The timestamps may either match
-perfectly or only match for part of a second. This creates the so-called
-`last second jump` problem.
-
-A packet sent during the last second of a 64- or 16-second window may therefore be
-decoded incorrectly, resulting in invalid coordinates and altitude. Such invalid
-packets can still be filtered out by calculating the speed between the last known
-valid coordinates and the newly decoded coordinates.
+A packet sent during the last second of a 64- or 16-second window may not align
+perfectly between transmitter and receiver and therefore be decoded incorrectly,
+resulting in invalid coordinates and altitude. This creates the so-called
+`last second jump` problem. Such invalid packets can still be filtered out by
+calculating the speed between the last known valid coordinates and the newly
+decoded coordinates.
 
 To reduce the probability of incorrectly decoded packets, the system time should be
-set exactly when the next second starts. This could be improved on the `NoSoftRF`
-side. However, due to UART latency, it is not possible to synchronize the time
-perfectly. Therefore, the speed filter is still required.
+set exactly when the next second starts. However, due to UART latency, it is not
+possible to synchronize the time perfectly. Therefore, the speed filter is still required.
 
 The speed filter can be disabled by removing the `ENABLE_SPEED_FILTER` define.
 
