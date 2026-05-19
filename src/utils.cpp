@@ -1,6 +1,6 @@
 #include <Arduino.h>
-#include <TimeLib.h>
 #include <stdint.h>
+#include "epochtime.h"
 #include "utils.h"
 
 namespace
@@ -168,15 +168,7 @@ uint32_t Utils::gpsDistance_mm(int32_t lat1, int32_t lon1, int32_t alt1,
 
 uint64_t Utils::getCurrentTime_us()
 {
-  time_t sec;
-  uint32_t us;
-
-  do {
-      sec = now();
-      us = micros();
-  } while (sec != now());
-
-  return (uint64_t)sec * 1000000ULL + (us % 1000000ULL);
+  return EpochTime::nowMicros();
 }
 
 // test code for gpsDistance_mm
