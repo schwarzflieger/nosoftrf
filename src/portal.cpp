@@ -1,8 +1,8 @@
 #include <WiFi.h>
 #include <WebServer.h>
-#include <TimeLib.h>
 #include <Update.h>
 #include <esp_wifi.h>
+#include "epochtime.h"
 #include "portal.h"
 #include "radiomode_enum.h"
 #include "txpower_enum.h"
@@ -313,7 +313,7 @@ static void handleRoot() {
     html += "<b>FW Version: </b>";
     html += String(FW_VERSION) + "<br/>";
     html += "<b>System Time: </b>";
-    html += String(now()) + "<br/>";
+    html += String(EpochTime::now()) + "<br/>";
     html += "<b>LAT: </b>";
     html += String(thisVehicle.lat) + "<br/>";
     html += "<b>LON: </b>";

@@ -4,8 +4,6 @@
 
 - implement frequency hopping for FALARM
 
-- save system time just after the next seconds starts to reduce 'last second jump' packet chance
-
 - should geoid_separation be added into FALARM codec? (many GNSS chips already apply geoid correction internally.)
 
 - make these defines as setting in the portal:
