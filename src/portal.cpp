@@ -334,6 +334,7 @@ static void handleRoot() {
     html += "Invalid CRC Packets: " + String(radioStatistics.invalidCrcPackets) + "<br/>";
     html += "FALARM V6 Packets: " + String(radioStatistics.flPacketsV6) + "<br/>";
     html += "FALARM V7 Packets: " + String(radioStatistics.flPacketsV7) + "<br/>";
+    html += "Speed Filtered: " + String(radioStatistics.speedFiltered) + "<br/>";
 
     html += "</body></html>";
 
