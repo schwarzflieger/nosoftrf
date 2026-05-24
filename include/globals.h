@@ -67,6 +67,7 @@ struct RadioStatistics
     uint32_t invalidCrcPackets;
     uint32_t flPacketsV6;
     uint32_t flPacketsV7;
+    uint32_t speedFiltered;
 };
 
 extern RadioStatistics radioStatistics;

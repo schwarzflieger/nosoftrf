@@ -120,6 +120,9 @@ typedef struct __mavlink_adsb_vehicle_t {
             Serial.write(buf, mavlink_msg_to_send_buffer(buf, &msg));
         }
     }
+    else if (cacheVehicle) {
+        radioStatistics.speedFiltered++;
+    }
 }
 
 static BasicVehicle processPacket(const RadioPacket &pkt, RadioMode mode)
