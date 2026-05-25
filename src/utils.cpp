@@ -2,11 +2,17 @@
 #include <stdint.h>
 #include "epochtime.h"
 #include "utils.h"
+#include "Geoid/egm96s.h"
 
 namespace
 {
 
 #define DEG_TO_M_X1000 111319000LL  // mm per degree (approx scaled)
+
+#define DEG_E7         10000000LL
+#define HALF_CELL_E7   10000000LL
+#define CELL_E7        20000000LL // (2 * DEG_E7)
+
 
 static const int16_t cos_table[91] = {
     10000, 9998, 9994, 9986, 9976, 9962, 9945, 9925, 9903, 9877,
@@ -25,6 +31,17 @@ static int16_t cos_deg(int32_t lat_deg)
     if (lat_deg < 0) lat_deg = -lat_deg;
     if (lat_deg > 90) lat_deg = 90;
     return cos_table[lat_deg];
+}
+
+static int32_t normalize_lon_e7(int32_t lon_e7)
+{
+    while (lon_e7 < 0)
+        lon_e7 += 360 * DEG_E7;
+
+    while (lon_e7 >= 360 * DEG_E7)
+        lon_e7 -= 360 * DEG_E7;
+
+    return lon_e7;
 }
 
 } // namespace
@@ -170,6 +187,38 @@ uint64_t Utils::getCurrentTime_us()
 {
   return EpochTime::nowMicros();
 }
+
+int Utils::lookupGeoidSeparation_e7(int32_t lat_e7, int32_t lon_e7)
+{
+    // Clamp latitude
+    if (lat_e7 >  90 * DEG_E7)
+        lat_e7 =  90 * DEG_E7;
+
+    if (lat_e7 < -90 * DEG_E7)
+        lat_e7 = -90 * DEG_E7;
+
+    lon_e7 = normalize_lon_e7(lon_e7);
+
+    // Nearest-neighbor lookup
+    // ilat = round((90 - lat) / 2)
+    // ilon = round(lon / 2)
+
+    uint32_t ulat = (900000000LL - lat_e7 + HALF_CELL_E7) / CELL_E7;
+    uint32_t ulon = (lon_e7 + HALF_CELL_E7) / CELL_E7;
+
+    // Clamp safely into table
+    if (ulat > 89)
+        ulat = 89;
+
+    if (ulon > 179)
+        ulon = 179;
+
+    uint32_t offset = ulat * 180 + ulon;
+
+    return ((int)(egm96s_dem[offset])) - 127;
+}
+
+
 
 // test code for gpsDistance_mm
 #if 0
