@@ -530,6 +530,11 @@ Serial.println();
 
     out.valid = ret_code;
 
+    if (out.valid) {
+        // out.alt is in mm relative to the WGS84 ellipsoid, but we want it relative to mean sea level (MSL)
+        out.alt -= Utils::lookupGeoidSeparation_e7(out.lat, out.lon) * 1000; // convert from m to mm
+    }
+
 #if 0
 Serial.printf("adr: %x\r\n", out.address);
 Serial.printf("adr_t: %d\r\n", out.address_type);
@@ -783,7 +788,9 @@ bool FalarmCodec::encode(const BasicVehicle& in, RadioPacket& out)
     buf[9] |= (mavlinkToAircraftType(in.aircraft_type) >> 2) & 0x03;
 
     // --- altitude ---
-    int32_t alt = (in.alt / 1000) + 1000;
+    // first convert MSL altitude to WGS84 ellipsoid altitude, then convert from mm to m and add 1000 m offset
+    int32_t alt = in.alt + Utils::lookupGeoidSeparation_e7(in.lat, in.lon) * 1000; // convert from MSL to WGS84 ellipsoid altitude
+    alt = (alt / 1000) + 1000;
     uint32_t enc_alt = enscale(alt, 12, 1);
 
     buf[9] |= (enc_alt & 0x1F) << 3;
