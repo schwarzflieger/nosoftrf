@@ -110,7 +110,7 @@ bool FanetCodec::decode(const RadioPacket& rp, BasicVehicle& out)
     // packet length is 15 minimum and 17 maximum if optional fields are used
     // provided that ext_header is not set
     if (!d || rp.len < 15 || rp.len > 17) {
-        radioStatistics.invalidLengthPackets++;
+        g_radioStatistics.invalidLengthPackets++;
         return false;
     }
 
@@ -127,7 +127,7 @@ bool FanetCodec::decode(const RadioPacket& rp, BasicVehicle& out)
 
     if (out.ext_header != 0 || out.header_type != 1 )
     {  /* Only Tracking packets are interpreted */
-      radioStatistics.invalidPacketTypes++;
+      g_radioStatistics.invalidPacketTypes++;
       return false;
     }
 
@@ -381,15 +381,11 @@ bool FanetCodec::encode(const BasicVehicle& in, RadioPacket& rp)
     return true;
 }
 
-uint32_t FanetCodec::getMinumimTxDelay()
+const char* FanetCodec::getAddressPrefix() const
 {
-  return 2500;
+    return "FA";
 }
 
-uint32_t FanetCodec::getMaximumTxDelay()
-{
-  return 3500;
-}
 
 #if 0
 typedef struct {

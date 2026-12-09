@@ -1,9 +1,5 @@
 - check transmit power levels (if LOW is selected is it really 2dBm? Same for FULL which is 13dBm)
 
-- implement frequnecy regions
-
-- implement frequency hopping for FALARM
-
 - make these defines as setting in the portal:
   #define TRACK_THIS_VEHICLE_ONLINE 0      // set this to 1 to enable online tracking
   #define FALARM_DO_STEALTH_THIS_VEHICLE 0 // set this to 1 to enable stealth mode for this vehicle (no tracking, no altitude info, no aircraft type info)

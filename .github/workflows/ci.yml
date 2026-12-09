@@ -34,7 +34,7 @@ jobs:
         run: pip install platformio
 
       - name: Build firmware
-        run: pio run -e esp32c3_supermini
+        run: pio run -e radiomaster_xr1
 
       - name: Upload firmware artifacts
         uses: actions/upload-artifact@v4
@@ -42,7 +42,7 @@ jobs:
           name: esp32c3-firmware
           retention-days: 7
           path: |
-            .pio/build/esp32c3_supermini/firmware.bin
-            .pio/build/esp32c3_supermini/boot_app0.bin
-            .pio/build/esp32c3_supermini/partitions.bin
-            .pio/build/esp32c3_supermini/bootloader.bin
+            .pio/build/radiomaster_xr1/firmware.bin
+            .pio/build/radiomaster_xr1/boot_app0.bin
+            .pio/build/radiomaster_xr1/partitions.bin
+            .pio/build/radiomaster_xr1/bootloader.bin

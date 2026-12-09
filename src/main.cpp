@@ -4,11 +4,12 @@
 #include "portal.h"
 #include "ws2812.h"
 #include "lr1121radio.h"
-#include "fanetcodec.h"
-#include "falarmcodec.h"
+#include "fanetprotocolhandler.h"
+#include "falarmprotocolhandler.h"
+#include "adslprotocolhandler.h"
 #include "utils.h"
 #include "vehiclecache.h"
-#include "radiocodecmanager.h"
+#include "radioprotocolhandlermanager.h"
 #include "txpower_enum.h"
 #include "comprotocol_enum.h"
 #include "msp_protocol.h"
@@ -20,17 +21,23 @@
 
 
 /* ===================== GLOBALS ===================== */
+#if defined(HW_RADIOMASTER_XR1)
 WS2812<1> led(SOC_GPIO_PIN_ELRS_PIXEL);
 
 LR1121Radio radio(SOC_GPIO_PIN_ELRS_SS, SOC_GPIO_PIN_ELRS_DIO9,
                   SOC_GPIO_PIN_ELRS_RST, SOC_GPIO_PIN_ELRS_BUSY);
+#endif
 
-FanetCodec fanetCodec;
-FalarmCodec falarmCodec;
+FalarmProtocolHandler falarmHandler;
+FanetProtocolHandler  fanetHandler;
+AdslProtocolHandler   adslHandler;
 
-BasicVehicle thisVehicle;
+// Global data structures defined in globals.h
+BasicVehicle g_thisVehicle;
+RadioStatistics g_radioStatistics;
+Preferences g_prefs;
 
-TxPower txPower = TxPower::TX_POWER_OFF;
+TxPower g_txPower = TxPower::TX_POWER_OFF;
 
 CommunicationProtocol communicationProtocol = CommunicationProtocol::COM_MAVLINK;
 
@@ -59,7 +66,13 @@ typedef struct __mavlink_adsb_vehicle_t {
 
     mavlink_adsb_vehicle_t vehicle;
     vehicle.ICAO_address = pkt.address;
-    snprintf(vehicle.callsign, sizeof(vehicle.callsign), "%s%06X", RadioCodecManager::getAddressPrefix(pkt.radioMode),  vehicle.ICAO_address);
+
+    const char* prefix = "UN";
+    auto* handler = RadioProtocolHandlerManager::getHandler(pkt.radioMode);
+    auto* codec = handler ? handler->getRadioCodec() : nullptr;
+    prefix = codec ? codec->getAddressPrefix() : prefix;
+    snprintf(vehicle.callsign, sizeof(vehicle.callsign), "%s%06X", prefix,  vehicle.ICAO_address);
+//    snprintf(vehicle.callsign, sizeof(vehicle.callsign), "%s%06X", RadioCodecManager::getAddressPrefix(pkt.radioMode),  vehicle.ICAO_address);
     vehicle.lat          = pkt.lat;
     vehicle.lon          = pkt.lon;
     vehicle.altitude     = pkt.alt;
@@ -74,7 +87,8 @@ typedef struct __mavlink_adsb_vehicle_t {
 
     msp_adsb_vehicle_t vehicleMsp;
     vehicleMsp.ICAO_address = pkt.address;
-    snprintf(vehicleMsp.callsign, sizeof(vehicleMsp.callsign), "%s%06X", RadioCodecManager::getAddressPrefix(pkt.radioMode),  vehicleMsp.ICAO_address);
+//    snprintf(vehicleMsp.callsign, sizeof(vehicleMsp.callsign), "%s%06X", RadioCodecManager::getAddressPrefix(pkt.radioMode),  vehicleMsp.ICAO_address);
+    snprintf(vehicleMsp.callsign, sizeof(vehicleMsp.callsign), "%s%06X", prefix, vehicleMsp.ICAO_address);
     vehicleMsp.lat          = pkt.lat;
     vehicleMsp.lon          = pkt.lon;
     vehicleMsp.altitude     = pkt.alt;
@@ -121,7 +135,7 @@ typedef struct __mavlink_adsb_vehicle_t {
         }
     }
     else if (cacheVehicle) {
-        radioStatistics.speedFiltered++;
+        g_radioStatistics.speedFiltered++;
     }
 }
 
@@ -130,7 +144,8 @@ static BasicVehicle processPacket(const RadioPacket &pkt, RadioMode mode)
   BasicVehicle fpkt;
   fpkt.valid = false;
 
-  RadioCodec* codec = RadioCodecManager::getCodec(mode);
+  auto* handler = RadioProtocolHandlerManager::getHandler(mode);
+  auto* codec = handler ? handler->getRadioCodec() : nullptr;
   if (codec != nullptr)
       codec->decode(pkt, fpkt);
 
@@ -190,10 +205,10 @@ void receiveMsp()
             case MSP2_INAV_GPS_RAW_INT:
                 msp_gps_raw_int_t gps_raw_int;
                 if (msp_msg_gps_raw_int_request_decode(&msgin, &gps_raw_int)) {
-                    memcpy((void*)&thisVehicle, (const void*)&gps_raw_int, sizeof(msp_gps_raw_int_t));
-                    EpochTime::setTimeMicros(thisVehicle.time_usec);
-                    if (thisVehicle.fix_type > 2) {
-                        thisVehicle.valid = true;
+                    memcpy((void*)&g_thisVehicle, (const void*)&gps_raw_int, sizeof(msp_gps_raw_int_t));
+                    EpochTime::setTimeMicros(g_thisVehicle.time_usec);
+                    if (g_thisVehicle.fix_type > 2) {
+                        g_thisVehicle.valid = true;
                     }
                 }
                 break;
@@ -245,10 +260,10 @@ void receiveMavLink()
             case MAVLINK_MSG_ID_GPS_RAW_INT:
                 mavlink_gps_raw_int_t gps_raw_int;
                 mavlink_msg_gps_raw_int_decode(&msgin, &gps_raw_int);
-                memcpy((void*)&thisVehicle, (const void*)&gps_raw_int, sizeof(mavlink_gps_raw_int_t));
-                EpochTime::setTimeMicros(thisVehicle.time_usec);
-                if (thisVehicle.fix_type > 2) {
-                    thisVehicle.valid = true;
+                memcpy((void*)&g_thisVehicle, (const void*)&gps_raw_int, sizeof(mavlink_gps_raw_int_t));
+                EpochTime::setTimeMicros(g_thisVehicle.time_usec);
+                if (g_thisVehicle.fix_type > 2) {
+                    g_thisVehicle.valid = true;
                 }
                 break;
             default:
@@ -275,23 +290,9 @@ void receiveMavLink()
 
 void transmit()
 {
-    // we are ignoring packet time in the air
-    static uint32_t nextTxTime = 0u;
-    if (txPower != TxPower::TX_POWER_OFF && thisVehicle.fix_type > 2 && thisVehicle.valid == true)
-    {
-        if (millis() >= nextTxTime) {
-            uint32_t minDelay = RadioCodecManager::getCodec(thisVehicle.radioMode)->getMinumimTxDelay();
-            uint32_t maxDelay = RadioCodecManager::getCodec(thisVehicle.radioMode)->getMaximumTxDelay();
-            if (maxDelay > minDelay) {
-                nextTxTime = millis() + Utils::getRandomNumber(minDelay, maxDelay);
-            }
-            RadioPacket rp;
-
-            if (RadioCodecManager::getCodec(thisVehicle.radioMode)->encode(thisVehicle, rp)) {
-                radio.send(rp.data, rp.len);
-                radioStatistics.packetsSent++;
-            }
-        }
+    auto* handler = RadioProtocolHandlerManager::getHandler(g_thisVehicle.radioMode);
+    if (handler != nullptr) {
+        handler->loop();
     }
 }
 
@@ -299,13 +300,14 @@ void checkIfCoordsAreValid()
 {
     // if there are no updates from the FC longer than 10 sec then we assume
     // that the coords from the last update aren't valid to transmit anymore
-    if ( (EpochTime::now() - (thisVehicle.time_usec/1e6)) > 10) {
-        thisVehicle.valid = false;
+    if ( (EpochTime::now() - (g_thisVehicle.time_usec/1e6)) > 10) {
+        g_thisVehicle.valid = false;
     }
 }
 
 void updateLed()
 {
+#if defined(HW_RADIOMASTER_XR1)
   static uint16_t hue = 0u;
   static unsigned long lastLedUpdate = 0u;
 
@@ -319,23 +321,25 @@ void updateLed()
       hue += 1;
       if (hue >= 360) hue = 0;
   }
+#endif
 }
 
 
 /* ===================== SETUP / LOOP ===================== */
 void setup()
 {
-  memset(&radioStatistics, 0, sizeof(radioStatistics));
+  memset(&g_radioStatistics, 0, sizeof(g_radioStatistics));
 
   EpochTime::setTimeMicros(0); // reset the system time to 0, it will be updated when we receive the first GPS message with a valid timestamp from the FC
 
-  prefs.begin("settings", true);
-  int16_t radioProto = prefs.getChar("radioproto", -1);
-  int16_t comProto = prefs.getChar("comproto", 0);
-  int16_t txpower = prefs.getChar("txpower", -1);
-  int32_t uartSpeed = prefs.getInt("uartspeed", SERIAL_SPEED);
-  int16_t mavlinkVersion = prefs.getChar("mavlinkversion", 2);
-  prefs.end();
+  g_prefs.begin("settings", true);
+  int16_t radioProto = g_prefs.getChar("radioproto", -1);
+  int16_t comProto = g_prefs.getChar("comproto", 0);
+  int16_t txpower = g_prefs.getChar("txpower", -1);
+  int32_t uartSpeed = g_prefs.getInt("uartspeed", SERIAL_SPEED);
+  int16_t mavlinkVersion = g_prefs.getChar("mavlinkversion", 2);
+  int16_t region = g_prefs.getChar("region", 0); // Default/EU by default if not yet stored
+  g_prefs.end();
 
   Serial.end();
   Serial.setTxBufferSize(512);
@@ -349,8 +353,10 @@ void setup()
 
   Utils::printSystemInfo();
 
+#if defined(HW_RADIOMASTER_XR1)
   led.begin();
   led.setBrightness(128);
+#endif
 
   if (comProto < 0 || comProto >= (int8_t)CommunicationProtocol::COM_PROTO_NUMBER)
   {
@@ -360,24 +366,24 @@ void setup()
   }
   Serial.printf("Com protocol: %d\r\n", (int)communicationProtocol);
 
-  RadioCodecManager::registerCodec(RadioMode::FANET, &fanetCodec);
-  RadioCodecManager::registerCodec(RadioMode::FALARM, &falarmCodec);
+  RadioProtocolHandlerManager::registerHandler(RadioMode::FANET,  &fanetHandler);
+  RadioProtocolHandlerManager::registerHandler(RadioMode::FALARM, &falarmHandler);
+  RadioProtocolHandlerManager::registerHandler(RadioMode::ADSL,   &adslHandler);
 
   if (radioProto <  (int8_t)RadioMode::FANET ||
       radioProto >= (int8_t)RadioMode::RADIO_MODES_NUMBER)
   {
       radioProto = (int8_t)RadioMode::FANET;
   }
-  thisVehicle.radioMode = (RadioMode)radioProto;
+  g_thisVehicle.radioMode = (RadioMode)radioProto;
 
-  float frequency = 868.2;
-  if (thisVehicle.radioMode == RadioMode::FALARM) {
-//      frequency = 868.4;
-      frequency = 868.2;
+  int16_t maxTxPower = -10;
+  auto* handler = RadioProtocolHandlerManager::getHandler(g_thisVehicle.radioMode);
+  if (handler!= nullptr) {
+      handler->begin(region, &radio);
+      maxTxPower = handler->getFreqPlan()->MaxTxPower;
   }
-  if(!radio.begin(thisVehicle.radioMode , frequency)) {
-      Serial.println("Radio init failed!\n");
-  }
+
   radio.printDeviceInfo();
 
   if (txpower < (int8_t)TxPower::TX_POWER_OFF ||
@@ -385,8 +391,8 @@ void setup()
   {
       txpower = (int8_t)TxPower::TX_POWER_OFF;
   }
-  txPower = (TxPower)txpower;
-  switch(txPower) {
+  g_txPower = (TxPower)txpower;
+  switch(g_txPower) {
       case TxPower::TX_POWER_OFF:
           break;
       case TxPower::TX_POWER_LOW:
@@ -394,28 +400,28 @@ void setup()
           Serial.println("TX Power: 3 dBm");
           break;
       case TxPower::TX_POWER_FULL:
-          radio.setTxPower(13); // 13dbm is 20mW (25mW is the maximum allowed in the EU)
-          Serial.println("TX Power: 13 dBm");
+          radio.setTxPower(maxTxPower);
+          Serial.printf("TX power: %d\r\n", (int)maxTxPower);
           break;
       default:
           break;
   }
 
   // set icao address
-  thisVehicle.address =  Utils::getChipId() & 0xFFFFFFu;
+  g_thisVehicle.address =  Utils::getChipId() & 0xFFFFFFu;
 
   // at the momemnt this aircraft can only be UAV
-  thisVehicle.aircraft_type = ADSB_EMITTER_TYPE_UAV;
+  g_thisVehicle.aircraft_type = ADSB_EMITTER_TYPE_UAV;
 
   // track online
-  thisVehicle.track_online = TRACK_THIS_VEHICLE_ONLINE;
+  g_thisVehicle.track_online = TRACK_THIS_VEHICLE_ONLINE;
 
   // AI citation:
   // FLARM Stealth is a configuration setting in FLARM collision avoidance systems that hides specific,
   // tactically relevant flight data (like climb rate) from neighboring aircraft displays to prevent
   // competitors from tracking, or "stalking," each other during glider competitions. It is designed
   // to be used in centralized competitions to stop others from exploiting performance data
-  thisVehicle.stealth = FALARM_DO_STEALTH_THIS_VEHICLE;
+  g_thisVehicle.stealth = FALARM_DO_STEALTH_THIS_VEHICLE;
 
   // use mavlink version 1
   if (mavlinkVersion == 1) {
@@ -452,8 +458,8 @@ void loop()
   {
       if (pkt.len == 0) continue;
       yield();
-      sendMavlink(processPacket(pkt,thisVehicle.radioMode));
-      radioStatistics.packetsReceived++;
+      sendMavlink(processPacket(pkt,g_thisVehicle.radioMode));
+      g_radioStatistics.packetsReceived++;
   }
 
 }
