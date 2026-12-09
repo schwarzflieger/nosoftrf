@@ -10,8 +10,7 @@ class FanetCodec : public RadioCodec
 public:
     bool decode(const RadioPacket& rp, BasicVehicle& out) override;
     bool encode(const BasicVehicle& in, RadioPacket& rp) override;
-    uint32_t getMinumimTxDelay() override;
-    uint32_t getMaximumTxDelay() override;
+    const char* getAddressPrefix() const override;
 private:
 };
 

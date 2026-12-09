@@ -2,9 +2,10 @@
 
 #include <Preferences.h>
 #include "basicvehicle.h"
+#include "txpower_enum.h"
 
 /* ===================== PIN CONFIG ===================== */
-
+#if defined(HW_RADIOMASTER_XR1)
 #define SOC_GPIO_PIN_ELRS_CONS_RX 18
 #define SOC_GPIO_PIN_ELRS_CONS_TX 19
 
@@ -28,7 +29,7 @@
 #define SOC_GPIO_PIN_ELRS_BUTTON 9
 #define SOC_GPIO_PIN_ELRS_ANT_SW 10 // XR3 only
 #define SOC_GPIO_PIN_ELRS_BATTERY 0 // NC
-
+#endif
 
 #define RADIO_MAX_PACKET_SIZE 64 // this should be enough for fanet(15) and falarm((24paylod+2crc)*2)
 #define RADIO_QUEUE_SIZE 16
@@ -56,6 +57,8 @@
 
 #define MAXIMUM_VEHICLE_SPEED_MMPS 250000u // 250 m/s or 900 km/h
 
+#define MIN_LBT_SIGNAL_LEVEL 5 // dB above noise floor for LBT (Listen Before Talk) carrier detection
+
 #define ENABLE_SPEED_FILTER
 
 struct RadioStatistics
@@ -68,12 +71,13 @@ struct RadioStatistics
     uint32_t flPacketsV6;
     uint32_t flPacketsV7;
     uint32_t speedFiltered;
+    int32_t radioNoiseFloor;
 };
 
-extern RadioStatistics radioStatistics;
+extern RadioStatistics g_radioStatistics;
 
-extern Preferences prefs;
+extern Preferences g_prefs;
 
-extern BasicVehicle thisVehicle;
+extern BasicVehicle g_thisVehicle;
 
-
+extern TxPower g_txPower;

@@ -7,8 +7,118 @@
 #include "radiomode_enum.h"
 #include "txpower_enum.h"
 #include "comprotocol_enum.h"
+#include "freqplan.h"
 #include "globals.h"
 
+
+namespace {
+class HtmlWriter
+{
+public:
+    static constexpr size_t BUFFER_SIZE = 256;
+
+    explicit HtmlWriter(WebServer& server)
+        : server(server)
+    {
+    }
+
+    void write(const char* data, size_t len)
+    {
+        while (len > 0) {
+            size_t available = BUFFER_SIZE - pos;
+            size_t count = min(available, len);
+
+            memcpy(buffer + pos, data, count);
+
+            pos += count;
+            data += count;
+            len -= count;
+
+            if (pos == BUFFER_SIZE) {
+                flush();
+            }
+        }
+    }
+
+    void print(const char* str)
+    {
+        if (str) {
+            write(str, strlen(str));
+        }
+    }
+
+    void print(char c)
+    {
+        write(&c, 1);
+    }
+
+    void print(int32_t value)
+    {
+        char temp[12];
+        int len = snprintf(temp, sizeof(temp), "%ld", (long)value);
+
+        if (len > 0) write(temp, len);
+    }
+
+    void print(uint32_t value)
+    {
+        char temp[11];
+        int len = snprintf(temp, sizeof(temp), "%lu", (unsigned long)value);
+
+        if (len > 0) write(temp, len);
+    }
+
+    void print(int64_t value)
+    {
+        char temp[21];
+
+        int len = snprintf(temp, sizeof(temp), "%lld", (long long)value);
+
+        if (len > 0 && (size_t)len < sizeof(temp)) {
+            write(temp, (size_t)len);
+        }
+    }
+
+    void printHex(uint32_t value, uint8_t digits = 0)
+    {
+        static const char hex[] = "0123456789abcdef";
+        char temp[8];
+        uint8_t count = 0;
+
+        do {
+            temp[count++] = hex[value & 0x0F];
+            value >>= 4;
+        } while (value && count < sizeof(temp));
+
+        while (count < digits && count < sizeof(temp)) {
+            temp[count++] = '0';
+        }
+
+        while (count > 0) {
+            print(temp[--count]);
+        }
+    }
+
+    void println(const char* str)
+    {
+        print(str);
+        print('\n');
+    }
+
+    void flush()
+    {
+        if (pos > 0) {
+            server.sendContent(buffer, pos);
+            pos = 0;
+        }
+    }
+
+private:
+    WebServer& server;
+    char buffer[BUFFER_SIZE];
+    size_t pos = 0;
+};
+} // namespace
 
 // ---------------------------
 // Global Objects
@@ -21,324 +131,394 @@ static unsigned long apStartTime = 0;
 
 static int _wifiTimeout_ms = -1;
 
+
 // =============================
-// Web handlers
-static void handleRoot() {
-    String html = "<html><body>";
-    char buffer[20] = {0};
-    snprintf(buffer, sizeof(buffer), "NoSoftRF-%06x", thisVehicle.address);
+// HTML Header
+static void sendHtmlHeader(HtmlWriter& html)
+{
+    html.println("<html><body>");
 
-    html += "<h2>";
-    html += buffer;
-    html += " Setup</h2>";
+    html.print("<h2>NoSoftRF-");
+    html.printHex(g_thisVehicle.address, 6);
+    html.println(" Setup</h2>");
 
-    html += "<hr><form action='/save' method='POST'>";
+    html.println("<hr><form action='/save' method='POST'>");
+}
 
-    // Protocol list box
-    prefs.begin("settings", true);
-    int16_t radioProto = prefs.getChar("radioproto", -1);
-    int16_t comProto = prefs.getChar("comproto", -1);
-    int16_t txpower = prefs.getChar("txpower", -1);
-    int32_t uartSpeed = prefs.getInt("uartspeed", SERIAL_SPEED);
-    int16_t mavlinkVersion = prefs.getChar("mavlinkversion", 2);
-    int16_t wifiTimeOut = prefs.getChar("wifitimeout", 0);
-    prefs.end();
+// =============================
+// HTML Settings
+static void sendHtmlSettings(HtmlWriter& html)
+{
+    // Read preferences
+    g_prefs.begin("settings", true);
 
-    if (comProto < 0 || comProto >= (int8_t)CommunicationProtocol::COM_PROTO_NUMBER)
+    int16_t radioProto = g_prefs.getChar("radioproto", -1);
+    int16_t comProto = g_prefs.getChar("comproto", -1);
+    int16_t txpower = g_prefs.getChar("txpower", -1);
+    int32_t uartSpeed = g_prefs.getInt("uartspeed", SERIAL_SPEED);
+    int16_t mavlinkVersion = g_prefs.getChar("mavlinkversion", 2);
+    int16_t wifiTimeOut = g_prefs.getChar("wifitimeout", 0);
+    int16_t region = g_prefs.getChar("region", 0);
+
+    g_prefs.end();
+
+    // Validate settings
+
+    if (comProto < 0 ||
+        comProto >= (int8_t)CommunicationProtocol::COM_PROTO_NUMBER)
     {
         comProto = (int16_t)CommunicationProtocol::COM_MAVLINK;
     }
 
-    if (radioProto <  (int8_t)RadioMode::FANET || radioProto >= (int8_t)RadioMode::RADIO_MODES_NUMBER)
+    if (radioProto < (int8_t)RadioMode::FANET ||
+        radioProto >= (int8_t)RadioMode::RADIO_MODES_NUMBER)
     {
-        radioProto = (int8_t)RadioMode::FANET;
+        radioProto = (int16_t)RadioMode::FANET;
     }
 
-    html += "<label for='protocols'>Protocol:</label>";
-    html += "<select name='protocols' id='protocols'>";
-
-    // FANET option
-    html += "<option value='0'";
-    if (radioProto == (int8_t)RadioMode::FANET) {
-        html += " selected";
-    }
-    html += ">FANET</option>";
-
-    // FALARM option
-    html += "<option value='1'";
-    if (radioProto == (int8_t)RadioMode::FALARM) {
-        html += " selected";
-    }
-    html += ">FALARM</option>";
-    html += "</select>";
-    html += "<br/>";
-
-
-    // transmit power list box
     if (txpower < (int8_t)TxPower::TX_POWER_OFF ||
         txpower >= (int8_t)TxPower::TX_POWER_NUMBER)
     {
-        txpower = (int8_t)TxPower::TX_POWER_OFF;
+        txpower = (int16_t)TxPower::TX_POWER_OFF;
     }
 
-    html += "<label for='txpower'>Tx Power:</label>";
-    html += "<select name='txpower' id='txpower'>";
+    // Region
 
-    // OFF option
-    html += "<option value='0'";
-    if (txpower == (int8_t)TxPower::TX_POWER_OFF) {
-        html += " selected";
-    }
-    html += ">OFF</option>";
+    html.println("<label for='region'>Region:</label>");
+    html.println("<select name='region' id='region'>");
 
-    // MIN option
-    html += "<option value='1'";
-    if (txpower == (int8_t)TxPower::TX_POWER_LOW) {
-        html += " selected";
-    }
-    html += ">LOW</option>";
-
-    // FULL option
-    html += "<option value='2'";
-    if (txpower == (int8_t)TxPower::TX_POWER_FULL) {
-        html += " selected";
-    }
-    html += ">Full</option>";
-    html += "</select>";
-    html += "<br/>";
-
-
-    // serial speed
-    html += "<label for='uartspeed'>UART Speed:</label>";
-    html += "<select name='uartspeed' id='uartspeed'>";
-    // 57600 option
-    html += "<option value='57600'";
-    if (uartSpeed == 57600) {
-        html += " selected";
-    }
-    html += ">57600</option>";
-    // 115200 option
-    html += "<option value='115200'";
-    if (uartSpeed == 115200) {
-        html += " selected";
-    }
-    html += ">115200</option>";
-    html += "</select>";
-    html += "<br/>";
-
-    // communication protocol
-    html += "<label for='comprotocol'>Com Protocol:</label>";
-    html += "<select name='comprotocol' id='comprotocol'>";
-    // MAVLink option
-    html += "<option value='0'";
-    if (comProto == 0) {
-        html += " selected";
-    }
-    html += ">MAVLink</option>";
-    // MSP option
-    html += "<option value='1'";
-    if (comProto == 1) {
-        html += " selected";
-    }
-    html += ">MSP</option>";
-    html += "</select>";
-    html += "<br/>";
-
-    // mavlink version
-    html += "<label for='mavlinkversion'>MAVLink Version:</label>";
-    html += "<select name='mavlinkversion' id='mavlinkversion'";
-    if (comProto != 0) {
-        html += " disabled";
-    }
-    html += ">";
-    // mavlink 1 option
-    html += "<option value='1'";
-    if (mavlinkVersion == 1) {
-        html += " selected";
-    }
-    html += ">1</option>";
-    // mavlink 2 option
-    html += "<option value='2'";
-    if (mavlinkVersion == 2) {
-        html += " selected";
-    }
-    html += ">2</option>";
-    html += "</select>";
-    html += "<br/>";
-
-    // wi-fi switch off timeout
-    html += "<label for='wifitimeout'>Wi-Fi Switch Off:</label>";
-    html += "<select name='wifitimeout' id='wifitimeout'>";
-    // never
-    html += "<option value='0'";
-    if (wifiTimeOut == 0) {
-        html += " selected";
-    }
-    html += ">Never</option>";
-    // After 5 minutes
-    html += "<option value='1'";
-    if (wifiTimeOut == 1) {
-        html += " selected";
-    }
-    html += ">after 5 min</option>";
-    // After 10 minutes
-    html += "<option value='2'";
-    if (wifiTimeOut == 2) {
-        html += " selected";
-    }
-    html += ">after 10 min</option>";
-    html += "</select>";
-    html += "<br/>";
-
-    html += R"rawliteral(
-    <script>
-    document.addEventListener('DOMContentLoaded', function() {
-        const comProtocolSelect = document.getElementById('comprotocol');
-        const mavlinkVersionSelect = document.getElementById('mavlinkversion');
-
-        function updateMavlinkVersion() {
-            // Enable MAVLink version only if MAVLink (value '0') is selected
-            if (comProtocolSelect.value == '0') {
-                mavlinkVersionSelect.disabled = false;
-            } else {
-                mavlinkVersionSelect.disabled = true;
-            }
-        }
-        // Run once on page load
-        updateMavlinkVersion();
-
-        // Update dynamically when user changes comprotocol
-        comProtocolSelect.addEventListener('change', updateMavlinkVersion);
-    });
-    </script>
-    )rawliteral";
-
-    html += "<br/>";
-    html += "<input type='submit' value='Save & Reboot'></form>";
-
-    // disable wifi
-#if 0
-    html += R"rawliteral(
-    <hr>
-    <button type="button" onclick="fetch('/wifi_off')">Disable WiFi</button>
-    )rawliteral";
-#endif
-
-    // JS for POST actions
-    html += R"rawliteral(
-    <hr>
-    <h3>Firmware update</h3>
-
-    <input type="file" id="firmware" accept=".bin" required>
-
-    <button type="button" onclick="uploadFirmware()">
-        Upload
-    </button>
-
-    <span id="uploadStatus" style="margin-left:10px;"></span>
-
-    <script>
-    function uploadFirmware()
+    for (int i = 0; i < RF_BAND_COUNT; i++)
     {
-        const fileInput = document.getElementById('firmware');
+        html.print("<option value='");
+        html.print((int32_t)i);
+        html.print("'");
 
-        if (fileInput.files.length === 0) {
-            alert("Please select firmware");
-            return;
+        if (i == region) html.print(" selected");
+
+        html.print(">");
+        html.print(FreqPlan::getPlanName(i));
+        html.println("</option>");
+    }
+
+    html.println("</select><br/>");
+
+    // Radio protocol
+
+    html.println("<label for='protocols'>Protocol:</label>");
+    html.println("<select name='protocols' id='protocols'>");
+
+    html.print("<option value='0'");
+    if (radioProto == (int8_t)RadioMode::FANET) html.print(" selected");
+    html.println(">FANET</option>");
+
+    html.print("<option value='1'");
+    if (radioProto == (int8_t)RadioMode::FALARM) html.print(" selected");
+    html.println(">FALARM</option>");
+
+    html.print("<option value='2'");
+    if (radioProto == (int8_t)RadioMode::ADSL) html.print(" selected");
+    html.println(">ADSL</option>");
+
+    html.println("</select><br/>");
+
+    // Transmit power
+
+    html.println("<label for='txpower'>Tx Power:</label>");
+    html.println("<select name='txpower' id='txpower'>");
+
+    html.print("<option value='0'");
+    if (txpower == (int8_t)TxPower::TX_POWER_OFF) html.print(" selected");
+    html.println(">OFF</option>");
+
+    html.print("<option value='1'");
+    if (txpower == (int8_t)TxPower::TX_POWER_LOW) html.print(" selected");
+    html.println(">LOW</option>");
+
+    html.print("<option value='2'");
+    if (txpower == (int8_t)TxPower::TX_POWER_FULL) html.print(" selected");
+    html.println(">Full</option>");
+
+    html.println("</select><br/>");
+
+    // UART speed
+
+    html.println("<label for='uartspeed'>UART Speed:</label>");
+    html.println("<select name='uartspeed' id='uartspeed'>");
+
+    html.print("<option value='57600'");
+    if (uartSpeed == 57600) html.print(" selected");
+    html.println(">57600</option>");
+
+    html.print("<option value='115200'");
+    if (uartSpeed == 115200) html.print(" selected");
+    html.println(">115200</option>");
+
+    html.println("</select><br/>");
+
+    // Communication protocol
+
+    html.println("<label for='comprotocol'>Com Protocol:</label>");
+    html.println("<select name='comprotocol' id='comprotocol'>");
+
+    html.print("<option value='0'");
+    if (comProto == 0) html.print(" selected");
+    html.println(">MAVLink</option>");
+
+    html.print("<option value='1'");
+    if (comProto == 1) html.print(" selected");
+    html.println(">MSP</option>");
+
+    html.println("</select><br/>");
+
+    // MAVLink version
+
+    html.println("<label for='mavlinkversion'>MAVLink Version:</label>");
+
+    html.print("<select name='mavlinkversion' id='mavlinkversion'");
+    if (comProto != 0) html.print(" disabled");
+    html.println(">");
+
+    html.print("<option value='1'");
+    if (mavlinkVersion == 1) html.print(" selected");
+    html.println(">1</option>");
+
+    html.print("<option value='2'");
+    if (mavlinkVersion == 2) html.print(" selected");
+    html.println(">2</option>");
+
+    html.println("</select><br/>");
+
+    // Wi-Fi timeout
+
+    html.println("<label for='wifitimeout'>Wi-Fi Switch Off:</label>");
+    html.println("<select name='wifitimeout' id='wifitimeout'>");
+
+    html.print("<option value='0'");
+    if (wifiTimeOut == 0) html.print(" selected");
+    html.println(">Never</option>");
+
+    html.print("<option value='1'");
+    if (wifiTimeOut == 1) html.print(" selected");
+    html.println(">after 5 min</option>");
+
+    html.print("<option value='2'");
+    if (wifiTimeOut == 2) html.print(" selected");
+    html.println(">after 10 min</option>");
+
+    html.println("</select><br/>");
+
+    // JavaScript
+
+    html.print(R"rawliteral(
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+
+    const comProtocolSelect = document.getElementById('comprotocol');
+    const mavlinkVersionSelect = document.getElementById('mavlinkversion');
+
+    function updateMavlinkVersion() {
+        mavlinkVersionSelect.disabled = comProtocolSelect.value != '0';
+    }
+
+    updateMavlinkVersion();
+
+    comProtocolSelect.addEventListener('change', updateMavlinkVersion);
+});
+</script>
+
+<br/>
+<input type='submit' value='Save & Reboot'></form>
+)rawliteral");
+}
+
+
+// =============================
+// Firmware Update
+
+static void sendHtmlFirmwareUpdate(HtmlWriter& html)
+{
+    html.print(R"rawliteral(
+<hr>
+<h3>Firmware update</h3>
+
+<input type="file" id="firmware" accept=".bin" required>
+
+<button type="button" onclick="uploadFirmware()">
+    Upload
+</button>
+
+<span id="uploadStatus" style="margin-left:10px;"></span>
+
+<script>
+function uploadFirmware()
+{
+    const fileInput = document.getElementById('firmware');
+
+    if (fileInput.files.length === 0) {
+        alert("Please select firmware");
+        return;
+    }
+
+    const file = fileInput.files[0];
+
+    const formData = new FormData();
+    formData.append("update", file);
+
+    const xhr = new XMLHttpRequest();
+
+    xhr.upload.onprogress = function(event)
+    {
+        if (event.lengthComputable)
+        {
+            const percent =
+                Math.round((event.loaded / event.total) * 100);
+
+            document.getElementById("uploadStatus").innerHTML =
+                percent + "%";
         }
+    };
 
-        const file = fileInput.files[0];
-
-        const formData = new FormData();
-        formData.append("update", file);
-
-        const xhr = new XMLHttpRequest();
-
-        // upload progress
-        xhr.upload.onprogress = function(event)
-        {
-            if (event.lengthComputable)
-            {
-                const percent =
-                    Math.round((event.loaded / event.total) * 100);
-
-                document.getElementById("uploadStatus").innerHTML =
-                    percent + "%";
-            }
-        };
-
-        // upload finished
-        xhr.onload = function()
-        {
-            if (xhr.status === 200 || xhr.status === 303)
-            {
-                document.getElementById("uploadStatus").innerHTML =
-                    "Rebooting...";
-
-                // wait a little before trying reloads
-                setTimeout(waitForDevice, 2000);
-            }
-            else
-            {
-                document.getElementById("uploadStatus").innerHTML =
-                    "Update failed";
-            }
-        };
-
-        xhr.onerror = function()
+    xhr.onload = function()
+    {
+        if (xhr.status === 200 || xhr.status === 303)
         {
             document.getElementById("uploadStatus").innerHTML =
-                "Upload error";
-        };
+                "Rebooting...";
 
-        xhr.open("POST", "/update", true);
-        xhr.send(formData);
-    }
+            setTimeout(waitForDevice, 2000);
+        }
+        else
+        {
+            document.getElementById("uploadStatus").innerHTML =
+                "Update failed";
+        }
+    };
 
-    function waitForDevice()
+    xhr.onerror = function()
     {
-        fetch("/", { cache: "no-store" })
-            .then(() => {
-                location.reload();
-            })
-            .catch(() => {
-                setTimeout(waitForDevice, 1000);
-            });
-    }
-    </script>
-    )rawliteral";
+        document.getElementById("uploadStatus").innerHTML =
+            "Upload error";
+    };
 
-    html += "<hr>";
+    xhr.open("POST", "/update", true);
+    xhr.send(formData);
+}
 
-    html += "<b>FW Version: </b>";
-    html += String(FW_VERSION) + "<br/>";
-    html += "<b>System Time: </b>";
-    html += String(EpochTime::now()) + "<br/>";
-    html += "<b>LAT: </b>";
-    html += String(thisVehicle.lat) + "<br/>";
-    html += "<b>LON: </b>";
-    html += String(thisVehicle.lon) + "<br/>";
-    html += "<b>ALT: </b>";
-    html += String(thisVehicle.alt/1000) + " m (MSL)<br/>";
-    html += "<b>SATS: </b>";
-    html += String(thisVehicle.satellites_visible) + "<br/>";
-    html += "<b>GPS Fix: </b>";
-    html += String(thisVehicle.fix_type) + "d<br/>";
+function waitForDevice()
+{
+    fetch("/", { cache: "no-store" })
+        .then(() => {
+            location.reload();
+        })
+        .catch(() => {
+            setTimeout(waitForDevice, 1000);
+        });
+}
+</script>
+)rawliteral");
+}
 
-    html += "<hr>";
-    html += "<h3>Statistics</h3>";
-    html += "Packets Received: " + String(radioStatistics.packetsReceived) + "<br/>";
-    html += "Packets Sent: " + String(radioStatistics.packetsSent) + "<br/>";
-    html += "Invalid Length Packets: " + String(radioStatistics.invalidLengthPackets) + "<br/>";
-    html += "Invalid Packet Types: " + String(radioStatistics.invalidPacketTypes) + "<br/>";
-    html += "Invalid CRC Packets: " + String(radioStatistics.invalidCrcPackets) + "<br/>";
-    html += "FALARM V6 Packets: " + String(radioStatistics.flPacketsV6) + "<br/>";
-    html += "FALARM V7 Packets: " + String(radioStatistics.flPacketsV7) + "<br/>";
-    html += "Speed Filtered: " + String(radioStatistics.speedFiltered) + "<br/>";
 
-    html += "</body></html>";
+// =============================
+// Statistics
 
-    server.send(200, "text/html", html);
+static void sendHtmlStatistics(HtmlWriter& html)
+{
+    html.println("<hr><h3>Statistics</h3>");
+
+    html.print("Packets Received: ");
+    html.print((uint32_t)g_radioStatistics.packetsReceived);
+    html.println("<br/>");
+
+    html.print("Packets Sent: ");
+    html.print((uint32_t)g_radioStatistics.packetsSent);
+    html.println("<br/>");
+
+    html.print("Invalid Length Packets: ");
+    html.print((uint32_t)g_radioStatistics.invalidLengthPackets);
+    html.println("<br/>");
+
+    html.print("Invalid Packet Types: ");
+    html.print((uint32_t)g_radioStatistics.invalidPacketTypes);
+    html.println("<br/>");
+
+    html.print("Invalid CRC Packets: ");
+    html.print((uint32_t)g_radioStatistics.invalidCrcPackets);
+    html.println("<br/>");
+
+    html.print("FALARM V6 Packets: ");
+    html.print((uint32_t)g_radioStatistics.flPacketsV6);
+    html.println("<br/>");
+
+    html.print("FALARM V7 Packets: ");
+    html.print((uint32_t)g_radioStatistics.flPacketsV7);
+    html.println("<br/>");
+
+    html.print("Speed Filtered: ");
+    html.print((uint32_t)g_radioStatistics.speedFiltered);
+    html.println("<br/>");
+
+    html.print("Radio Noise Floor: ");
+    html.print((int32_t)(g_radioStatistics.radioNoiseFloor / 256));
+    html.println("<br/>");
+}
+
+
+// =============================
+// Footer
+
+static void sendHtmlFooter(HtmlWriter& html)
+{
+    html.println("<hr>");
+
+    html.print("<b>FW Version: </b>");
+    html.print(FW_VERSION);
+    html.println("<br/>");
+
+    html.print("<b>System Time: </b>");
+    html.print(EpochTime::now());
+    html.println("<br/>");
+
+    html.print("<b>LAT: </b>");
+    html.print(g_thisVehicle.lat);
+    html.println("<br/>");
+
+    html.print("<b>LON: </b>");
+    html.print(g_thisVehicle.lon);
+    html.println("<br/>");
+
+    html.print("<b>ALT: </b>");
+    html.print((int32_t)(g_thisVehicle.alt / 1000));
+    html.println(" m (MSL)<br/>");
+
+    html.print("<b>SATS: </b>");
+    html.print((int32_t)g_thisVehicle.satellites_visible);
+    html.println("<br/>");
+
+    html.print("<b>GPS Fix: </b>");
+    html.print((int32_t)g_thisVehicle.fix_type);
+    html.println("d<br/>");
+
+    html.println("</body></html>");
+}
+
+ // =============================
+// Web handlers
+static void handleRoot() {
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(200, "text/html", "");
+
+    HtmlWriter html(server);
+
+    sendHtmlHeader(html);
+    sendHtmlSettings(html);
+    sendHtmlFirmwareUpdate(html);
+    sendHtmlStatistics(html);
+    sendHtmlFooter(html);
+
+    html.flush();
+
+    server.sendContent("");
 }
 
 static void handleSave() {
@@ -348,17 +528,19 @@ static void handleSave() {
     int mavlinkVersion = server.arg("mavlinkversion").toInt();
     int comProtocol    = server.arg("comprotocol").toInt();
     int wifiTimeOut    = server.arg("wifitimeout").toInt();
+    int region         = server.arg("region").toInt();
 
-    prefs.begin("settings", false);
-    prefs.putChar("radioproto", newProto);
-    prefs.putChar("comproto", comProtocol);
-    prefs.putChar("txpower", txpower);
-    prefs.putInt("uartspeed", uartSpeed);
-    prefs.putChar("wifitimeout", wifiTimeOut);
+    g_prefs.begin("settings", false);
+    g_prefs.putChar("radioproto", newProto);
+    g_prefs.putChar("comproto", comProtocol);
+    g_prefs.putChar("txpower", txpower);
+    g_prefs.putInt("uartspeed", uartSpeed);
+    g_prefs.putChar("wifitimeout", wifiTimeOut);
+    g_prefs.putChar("region", region);
     if (comProtocol == 0) {
-        prefs.putChar("mavlinkversion", mavlinkVersion);
+        g_prefs.putChar("mavlinkversion", mavlinkVersion);
     }
-    prefs.end();
+    g_prefs.end();
 
     // Tell the browser to go to root
     server.sendHeader("Location", "/", true); // true = replace
@@ -441,7 +623,7 @@ static void handleWiFiOff()
 
 static void startPortal() {
     char buffer[20] = {0};
-    snprintf(buffer, sizeof(buffer), "NoSoftRF-%06x", thisVehicle.address);
+    snprintf(buffer, sizeof(buffer), "NoSoftRF-%06x", g_thisVehicle.address);
 
     IPAddress local_ip(192, 168, 1, 1);
     IPAddress gateway(192, 168, 1, 1);
@@ -455,9 +637,9 @@ static void startPortal() {
     server.on("/wifi_off", handleWiFiOff);
     server.begin();
 
-    prefs.begin("settings", true);
-    int16_t wifiTimeOut = prefs.getChar("wifitimeout", -1);
-    prefs.end();
+    g_prefs.begin("settings", true);
+    int16_t wifiTimeOut = g_prefs.getChar("wifitimeout", -1);
+    g_prefs.end();
     if (wifiTimeOut == 0) {
         _wifiTimeout_ms = -1;
     } else if (wifiTimeOut == 1) {
