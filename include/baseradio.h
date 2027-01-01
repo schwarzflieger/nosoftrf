@@ -2,9 +2,21 @@
 
 #include "radioqueue.h"
 
+struct RadioModulePins {
+    uint8_t nss;
+    uint8_t dio1;
+    uint8_t reset;
+    uint8_t busy;
+
+    uint8_t sck;
+    uint8_t miso;
+    uint8_t mosi;
+};
+
 class BaseRadio {
 public:
     BaseRadio();
+    virtual ~BaseRadio() = default;
     bool getPacket(RadioPacket& pkt);
     void loop();
     virtual void startReceive() = 0;
@@ -30,26 +42,37 @@ public:
      * - RADIOLIB_ERR_INVALID_OUTPUT_POWER (-13): Invalid output power.
      */
     virtual int16_t setFrequency(uint32_t freqHz) = 0;
-    virtual bool begin(RadioMode mode, uint32_t freqHz) = 0;
+    virtual bool begin(RadioMode mode) = 0;
     virtual void setTxPower(int dbm) = 0;
+    virtual bool setReceiverGain(int gain) = 0;
 
     /**
      * @brief Retrieves the instantaneous RSSI (Received Signal Strength Indicator).
      * @return int32_t Instant RSSI in Q8 format (256 units per dB).
      */
     virtual int32_t getInstantRssi() const = 0;
+
+    /**
+     * @brief Prints radion device information to the serial console.
+     */
+    virtual void printDeviceInfo() const = 0;
+
     /**
      * @brief Retrieves the noise floor as an average of accumulated instant RSSI values.
      * @return int32_t Noise floor in Q8 format (256 units per dB).
      */
     int32_t getNoiseFloor() const { return _noiseFloor; }
-    bool isCarrierDetected() const;
+    bool isCarrierDetected(int32_t dbAvobeNoiseFloor) const;
+    RadioMode getMode() const { return _mode; }
 protected:
     virtual bool readPacket(RadioPacket& pkt) = 0;
 protected:
     virtual void updateNoiseFloor();
+    virtual void noiseFloorUpdated(int32_t newNoiseFloor) {};
+    void setMode(RadioMode mode) { _mode = mode; }
 protected:
     RadioQueue queue;
+    RadioMode _mode;
     volatile bool receivedFlag = false;
     int32_t _noiseFloor;   // Q8 format: 256 units per dB
     uint32_t _lastRssiSampleMs;

@@ -1,97 +1,211 @@
 #include <Arduino.h>
+#include <stdint.h>
+#include <limits.h>
+
+#include "MAVLink/common/mavlink.h"
 #include "vehiclecache.h"
+#include "basicvehicle.h"
 #include "utils.h"
 #include "globals.h"
 
 
-static VehicleCacheEntry vehicle_cache[VEHICLE_CACHE_SIZE];
-static uint32_t cache_index = 0;
-
-
-VehicleCacheEntry* VehicleCache::updateVehicleCache(const VehicleCacheEntry& cacheEntry)
+namespace
 {
-    VehicleCacheEntry* cachedVehicle = getCachedVehicle(cacheEntry);
-    if (cachedVehicle != nullptr) {
-        int32_t alt_diff = cacheEntry.altitude - cachedVehicle->altitude;
-        uint32_t time_diff = cacheEntry.last_seen - cachedVehicle->last_seen;
-
-        uint32_t speed_mmps = calcVehicleSpeed_mmps(cacheEntry, *cachedVehicle);
-        if (speed_mmps > MAXIMUM_VEHICLE_SPEED_MMPS) {
-            if (++cachedVehicle->wrong_speed_counter<=3) {
-                // if wrong speed is reported more than 3 times, we will accept it, because otherwise we would stuck here
-                return cachedVehicle;
-            }
-        }
-        cachedVehicle->wrong_speed_counter = 0; // reset counter if speed is valid
-
-        if ((alt_diff >= 1000 || alt_diff <= -1000) && time_diff>0) {
-            // update vert speed if altitude difference is more than 1m to avoid noise
-            cachedVehicle->vert_speed = (alt_diff*100000) / time_diff; // cm/s
-        }
-        else if (time_diff > 5000000) { // 5000000 is 5 seconds
-            cachedVehicle->vert_speed = 0; // cm/s
-        }
-        cachedVehicle->altitude = cacheEntry.altitude;
-        cachedVehicle->last_seen = cacheEntry.last_seen;
-        cachedVehicle->lat = cacheEntry.lat;
-        cachedVehicle->lon = cacheEntry.lon;
-    }
-    return cachedVehicle;
+    static VehicleCacheEntry vehicle_cache[VEHICLE_CACHE_SIZE] = {};
 }
 
+
+// ----------------------------------------------------------
+// Find an aircraft.
+//
+// Returns:
+//   - Existing entry if ICAO address matches.
+//   - First unused entry if available.
+//   - Otherwise, clears and returns the oldest entry.
+// ----------------------------------------------------------
+VehicleCacheEntry* VehicleCache::findVehicle(uint32_t icao_address)
+{
+    if (icao_address == 0)
+        return nullptr;
+
+    VehicleCacheEntry* oldest = nullptr;
+
+    for (auto& entry : vehicle_cache)
+    {
+        if (entry.icao_address == icao_address)
+            return &entry;
+
+        if (entry.icao_address == 0)
+            return &entry;
+
+        if (!oldest || entry.timestamp_us < oldest->timestamp_us)
+            oldest = &entry;
+    }
+
+    if (oldest)
+        *oldest = {};
+
+    return oldest;
+}
+
+
+// ----------------------------------------------------------
+// Update vehicle cache and calculate movement.
+//
+// Calculates velocity, course and climb only when the
+// corresponding input field contains its invalid sentinel.
+// ----------------------------------------------------------
+uint16_t VehicleCache::updateVehicleCache(BasicVehicle& inout)
+{
+    if (!inout.valid || inout.address == 0)
+        return 0;
+
+    VehicleCacheEntry* cached = findVehicle(inout.address);
+
+    if (!cached)
+        return 0;
+
+    const bool has_previous = (cached->icao_address == inout.address);
+
+    const bool has_valid_previous_position = (cached->lat != INT32_MAX) &&
+                                             (cached->lon != INT32_MAX) &&
+                                             (cached->alt != INT32_MAX);
+
+    const uint64_t now_us = Utils::getCurrentTime_us();
+
+    // Update or restore aircraft type.
+    if (inout.aircraft_type != 0 && inout.aircraft_type < ADSB_EMITTER_TYPE_ENUM_END)
+    {
+        cached->aircraft_type = inout.aircraft_type;
+    }
+    else
+    {
+        inout.aircraft_type = cached->aircraft_type;
+    }
+
+    cached->icao_address = inout.address; // mark as used even if position is invalid
+
+    if (!has_previous)
+    {
+        cached->lat = INT32_MAX;
+        cached->lon = INT32_MAX;
+        cached->alt = INT32_MAX;
+        cached->timestamp_us = now_us;
+    }
+
+    if (inout.lat == INT32_MAX || inout.lon == INT32_MAX || inout.alt == INT32_MAX)
+    {
+        return 0;
+    }
+
+    // Calculate movement from the previous position.
+    if (has_previous && has_valid_previous_position && now_us > cached->timestamp_us)
+    {
+        const uint64_t dt = now_us - cached->timestamp_us;
+
+        const uint32_t distance_mm = Utils::gpsDistance_mm(cached->lat, cached->lon, 0, inout.lat, inout.lon, 0);
+
+        // Horizontal velocity: mm / us -> cm / s.
+        if (inout.vel == UINT16_MAX)
+        {
+            const uint64_t velocity = (uint64_t)distance_mm * 100000ULL / dt;
+
+            if (velocity < UINT16_MAX)
+                inout.vel = (uint16_t)velocity;
+        }
+
+        // Course over ground.
+        if (inout.cog == UINT16_MAX && distance_mm > 0)
+        {
+            inout.cog = Utils::bearing_cdeg(cached->lat, cached->lon, inout.lat, inout.lon);
+        }
+
+        // Vertical velocity: mm / us -> cm / s.
+        if (inout.climb == INT16_MAX)
+        {
+            const int64_t alt_diff = (int64_t)inout.alt - cached->alt;
+            const int64_t climb = (alt_diff * 100000LL) / (int64_t)dt;
+            inout.climb = (int16_t)constrain(climb, (int64_t)INT16_MIN, (int64_t)INT16_MAX);
+        }
+    }
+
+    // Store current position.
+    cached->icao_address = inout.address;
+    cached->lat = inout.lat;
+    cached->lon = inout.lon;
+    cached->alt = inout.alt;
+    cached->timestamp_us = now_us;
+
+    // Build MAVLink ADS-B validity flags.
+    uint16_t flags = ADSB_FLAGS_VALID_COORDS | ADSB_FLAGS_VALID_ALTITUDE;
+
+    if (inout.cog != UINT16_MAX)
+        flags |= ADSB_FLAGS_VALID_HEADING;
+
+    if (inout.vel != UINT16_MAX)
+        flags |= ADSB_FLAGS_VALID_VELOCITY;
+
+    if (inout.climb != INT16_MAX)
+        flags |= ADSB_FLAGS_VERTICAL_VELOCITY_VALID;
+
+    return flags;
+}
+
+
+// ----------------------------------------------------------
+// Remove expired entries.
+//
+// The cache is packed: all occupied entries are at the
+// beginning, followed by unused entries.
+//
+// An expired entry is replaced by the last occupied entry.
+// ----------------------------------------------------------
 void VehicleCache::loop()
 {
-  static uint32_t last_cleanup = 0;
-  uint64_t now = Utils::getCurrentTime_us();
+    static uint64_t last_cleanup_us = 0;
 
-  // run cleanup only every 10 seconds
-  if (now - last_cleanup > 10000)
-  {
-    last_cleanup = now;
-    for (uint32_t i = 0; i < cache_index; i++) {
-      if ( (now - vehicle_cache[i].last_seen) >= VEHICLE_CACHE_TIMEOUT_US) {
-        // remove entry from the cache
-        if (i!=(cache_index-1)) {
-          vehicle_cache[i] = vehicle_cache[cache_index-1];
+    const uint64_t now_us = Utils::getCurrentTime_us();
+
+    if (now_us - last_cleanup_us < VEHICLE_CACHE_TIMEOUT_US)
+    {
+        return;
+    }
+
+    last_cleanup_us = now_us;
+
+    // Find the last occupied entry.
+    uint16_t last = 0;
+
+    while (last < VEHICLE_CACHE_SIZE && vehicle_cache[last].icao_address != 0)
+    {
+        ++last;
+    }
+
+    if (last == 0)
+        return;
+
+    --last;
+
+    // Remove expired entries.
+    uint16_t i = 0;
+
+    while (i <= last && vehicle_cache[i].icao_address != 0)
+    {
+        if (now_us - vehicle_cache[i].timestamp_us >= VEHICLE_CACHE_TIMEOUT_US)
+        {
+            if (i != last) {
+                vehicle_cache[i] = vehicle_cache[last];
+            }
+            vehicle_cache[last] = {};
+
+            if (last == 0) {
+                break;
+            }
+            --last;
         }
-        cache_index--;
-        break;
-      }
-    }
-  }
-}
-
-/*
- * Returns speed in mm/s
- */
-uint32_t VehicleCache::calcVehicleSpeed_mmps(const VehicleCacheEntry& cacheEntry1, const VehicleCacheEntry& cacheEntry2)
-{
-    int64_t dt = (int64_t)(cacheEntry1.last_seen - cacheEntry2.last_seen);
-    if (dt <= 0) {
-      // is in the cache but time stamps are equal, most probably because it was just added to the cache 
-      return 0;
-    }
-
-    uint32_t dist = Utils::gpsDistance_mm(cacheEntry1.lat, cacheEntry1.lon, cacheEntry1.altitude,
-                                          cacheEntry2.lat, cacheEntry2.lon, cacheEntry2.altitude);
-
-    //uint32_t speed_mmps = (dist * 1000000ULL) / dt; // distance in mm divided by time in seconds (dt is in microseconds)
-
-    return (uint32_t)((dist * 1000000ULL) / dt);
-}
-
-VehicleCacheEntry* VehicleCache::getCachedVehicle(const VehicleCacheEntry& cacheEntry, bool addIfNotFound)
-{
-    for (uint32_t i = 0; i < cache_index; i++) {
-        if (vehicle_cache[i].icao == cacheEntry.icao) {
-            return &vehicle_cache[i];
+        else
+        {
+            ++i;
         }
     }
-    if (cache_index < VEHICLE_CACHE_SIZE && addIfNotFound) {
-        vehicle_cache[cache_index] = cacheEntry;
-        return &vehicle_cache[cache_index++];
-    }
-    return nullptr; // cache is full
 }
-
-

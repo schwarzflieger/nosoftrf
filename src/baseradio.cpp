@@ -4,7 +4,7 @@
 
 
 BaseRadio::BaseRadio()
-    : _noiseFloor(-110 * 256), _lastRssiSampleMs(0u)
+    : _noiseFloor(-110 * 256), _lastRssiSampleMs(0u), _mode(RADIO_MODES_NUMBER)
 {
     //_noiseFloor = -110 * 256;   // Q8 format: 256 units per dB
     //_lastRssiSampleMs = 0u;
@@ -67,10 +67,12 @@ void BaseRadio::updateNoiseFloor()
             _noiseFloor += delta / 64;
         }
         g_radioStatistics.radioNoiseFloor = _noiseFloor;
+        noiseFloorUpdated(_noiseFloor);
     }
 }
 
-bool BaseRadio::isCarrierDetected() const
+bool BaseRadio::isCarrierDetected(int32_t dbAvobeNoiseFloor) const
 {
-    return (getInstantRssi() - _noiseFloor) > MIN_LBT_SIGNAL_LEVEL*256;
+//    return (getInstantRssi() - _noiseFloor) > MIN_LBT_SIGNAL_LEVEL*256;
+    return (getInstantRssi() - _noiseFloor) > dbAvobeNoiseFloor*256;
 }

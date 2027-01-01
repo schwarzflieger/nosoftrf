@@ -6,45 +6,6 @@
 namespace {
 
 // ============================================================
-// ADS-L CRC-24
-// Polynomial: 0xFFFA0480
-// Initial value: 0
-// CRC bytes are stored MSB first (big-endian).
-// ============================================================
-static uint32_t adsl_crc24(const uint8_t* data, uint8_t len)
-{
-    const uint32_t poly = 0xFFFA0480UL;
-    uint32_t crc = 0;
-
-    for (uint8_t i = 0; i < len; ++i)
-    {
-        crc |= data[i];
-
-        for (uint8_t bit = 0; bit < 8; ++bit)
-        {
-            if (crc & 0x80000000UL)
-                crc ^= poly;
-
-            crc <<= 1;
-        }
-    }
-
-    // Append three zero padding bytes.
-    for (uint8_t i = 0; i < 3; ++i)
-    {
-        for (uint8_t bit = 0; bit < 8; ++bit)
-        {
-            if (crc & 0x80000000UL)
-                crc ^= poly;
-
-            crc <<= 1;
-        }
-    }
-
-    return crc >> 8;
-}
-
-// ============================================================
 // XXTEA decryption
 //
 // Five 32-bit words, six rounds, zero key.
@@ -515,7 +476,7 @@ bool AdslCodec::decode(const RadioPacket& rp, BasicVehicle& out)
     //
     // The CRC bytes are transmitted MSB first.
     // --------------------------------------------------------
-    if (adsl_crc24(packet, 24) != 0) {
+    if (Utils::ads_crc24(packet, 24) != 0) {
         ++g_radioStatistics.invalidCrcPackets;
         return false;
     }
@@ -614,7 +575,6 @@ bool AdslCodec::decode(const RadioPacket& rp, BasicVehicle& out)
     // --------------------------------------------------------
     // Latitude and longitude
     // --------------------------------------------------------
-
     const uint32_t latitude_raw = adsl_get_bits(p, 16, 24);
     const uint32_t longitude_raw = adsl_get_bits(p, 40, 24);
 
@@ -624,8 +584,8 @@ bool AdslCodec::decode(const RadioPacket& rp, BasicVehicle& out)
     const bool position_valid = (latitude_raw != invalid_position) && (longitude_raw != invalid_position);
     if (!position_valid)
     {
-        out.lat = 0;
-        out.lon = 0;
+        out.lat = UINT32_MAX;
+        out.lon = UINT32_MAX;
         return false;
     }
     const int32_t latitude = adsl_sign_extend_24(latitude_raw);
@@ -639,9 +599,24 @@ bool AdslCodec::decode(const RadioPacket& rp, BasicVehicle& out)
     out.lon = static_cast<int32_t>((int64_t)longitude * 1e7 / 46603);
 
     // --------------------------------------------------------
+    // Altitude above WGS-84 ellipsoid
+    // --------------------------------------------------------
+    const uint16_t altitude_raw = adsl_get_bits(p, 72, 14);
+    const bool altitude_valid = (protocol_version == 0) || (altitude_raw != 0x3FFF);
+    const uint32_t altitude_encoded = adsl_decode_unsigned_exp(altitude_raw, 12);
+    const int32_t altitude_m_wgs84 = (int32_t)altitude_encoded - 320; // Unit: metres.
+
+    if (altitude_valid) {
+        out.alt = (altitude_m_wgs84 - Utils::lookupGeoidSeparation_e7(out.lat, out.lon)) * 1000; // convert from m to mm
+    }
+    else {
+        out.alt = INT32_MAX; // Unknown altitude.
+        return false;
+    }
+
+    // --------------------------------------------------------
     // Ground speed
     // --------------------------------------------------------
-
     const uint8_t speed_raw = adsl_get_bits(p, 64, 8);
     const bool speed_valid = (protocol_version == 0) || (speed_raw != 0xFF);
     const uint32_t ground_speed_quarter_mps = adsl_decode_unsigned_exp(speed_raw, 6); // Unit: 0.25 m/s.
@@ -656,25 +631,8 @@ bool AdslCodec::decode(const RadioPacket& rp, BasicVehicle& out)
     }
 
     // --------------------------------------------------------
-    // Altitude above WGS-84 ellipsoid
-    // --------------------------------------------------------
-
-    const uint16_t altitude_raw = adsl_get_bits(p, 72, 14);
-    const bool altitude_valid = (protocol_version == 0) || (altitude_raw != 0x3FFF);
-    const uint32_t altitude_encoded = adsl_decode_unsigned_exp(altitude_raw, 12);
-    const int32_t altitude_m_wgs84 = (int32_t)altitude_encoded - 320; // Unit: metres.
-
-    if (altitude_valid) {
-        out.alt = (altitude_m_wgs84 - Utils::lookupGeoidSeparation_e7(out.lat, out.lon)) * 1000; // convert from m to mm
-    }
-    else {
-        out.alt = 0; // Unknown altitude.
-    }
-
-    // --------------------------------------------------------
     // Vertical rate
     // --------------------------------------------------------
-
     const uint16_t vertical_rate_raw = adsl_get_bits(p, 86, 9);
     const bool vertical_rate_valid = (protocol_version == 0) || (vertical_rate_raw != 0x1FF);
     const int32_t vertical_rate_eighth_mps = adsl_decode_signed_exp(vertical_rate_raw, 6); // Unit: 0.125 m/s.
@@ -682,13 +640,12 @@ bool AdslCodec::decode(const RadioPacket& rp, BasicVehicle& out)
         out.climb = static_cast<int16_t>(vertical_rate_eighth_mps * 125); // Convert to cm/s.
     }
     else {
-        out.climb = 0; // Unknown vertical rate.
+        out.climb = INT16_MAX; // Unknown vertical rate.
     }
 
     // --------------------------------------------------------
     // Ground track
     // --------------------------------------------------------
-
     const uint16_t ground_track_raw = adsl_get_bits(p, 95, 9);
     const bool ground_track_valid = speed_valid && speed_raw != 0;
 
@@ -698,7 +655,6 @@ bool AdslCodec::decode(const RadioPacket& rp, BasicVehicle& out)
     // --------------------------------------------------------
     // Integrity information
     // --------------------------------------------------------
-
     const uint8_t source_integrity = adsl_get_bits(p, 104, 2);
     const uint8_t design_assurance = adsl_get_bits(p, 106, 2);
     const uint8_t navigation_integrity = adsl_get_bits(p, 108, 4);
@@ -898,7 +854,7 @@ bool AdslCodec::encode(const BasicVehicle& in, RadioPacket& out)
     // CRC is transmitted most-significant byte first.
     // -------------------------------------------------------------------------
 
-    const uint32_t crc = adsl_crc24(packet, 21);
+    const uint32_t crc = Utils::ads_crc24(packet, 21);
 
     packet[21] = (uint8_t)(crc >> 16);
     packet[22] = (uint8_t)(crc >> 8);
@@ -909,6 +865,6 @@ bool AdslCodec::encode(const BasicVehicle& in, RadioPacket& out)
 
 const char* AdslCodec::getAddressPrefix() const
 {
-    return "LA";
+    return "AL";
 }
 

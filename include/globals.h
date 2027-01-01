@@ -4,32 +4,60 @@
 #include "basicvehicle.h"
 #include "txpower_enum.h"
 
+
+// Hardware-specific configuration
+#if defined(HW_RADIOMASTER_XR1)
+    #define RADIO_MODULE_LR1121
+    #define HAS_RGB_LED
+    #define HAS_RF_SWITCH
+#elif defined(HW_CUSTOM_LR2021)
+    #define RADIO_MODULE_LR2021
+    #define HAS_PWM_LED
+#else
+    #error "Unknown hardware target"
+#endif
+
+#define SOC_GPIO_PIN_NOT_CONNECTED (-1)
+
 /* ===================== PIN CONFIG ===================== */
 #if defined(HW_RADIOMASTER_XR1)
-#define SOC_GPIO_PIN_ELRS_CONS_RX 18
-#define SOC_GPIO_PIN_ELRS_CONS_TX 19
+    #define SOC_GPIO_PIN_UART_PASS_RX 18
+    #define SOC_GPIO_PIN_UART_PASS_TX 19
 
-#define SOC_GPIO_PIN_ELRS_MAV_RX 20
-#define SOC_GPIO_PIN_ELRS_MAV_TX 21
+    #define SOC_GPIO_PIN_UART_FC_RX 20
+    #define SOC_GPIO_PIN_UART_FC_TX 21
 
-// SPI
-#define SOC_GPIO_PIN_ELRS_MOSI 4
-#define SOC_GPIO_PIN_ELRS_MISO 5
-#define SOC_GPIO_PIN_ELRS_SCK 6
-#define SOC_GPIO_PIN_ELRS_SS 7
+    // SPI
+    #define SOC_GPIO_PIN_RADIO_MOSI 4
+    #define SOC_GPIO_PIN_RADIO_MISO 5
+    #define SOC_GPIO_PIN_RADIO_SCK 6
+    #define SOC_GPIO_PIN_RADIO_SS 7
 
-// LR1121
-#define SOC_GPIO_PIN_ELRS_BUSY 3
-#define SOC_GPIO_PIN_ELRS_RST 2 // 10
-#define SOC_GPIO_PIN_ELRS_DIO9 1
+    #define SOC_GPIO_PIN_RADIO_BUSY 3
+    #define SOC_GPIO_PIN_RADIO_RST 2
+    #define SOC_GPIO_PIN_RADIO_DIO9 1
 
-// misc.
-#define SOC_GPIO_PIN_ELRS_LED SOC_UNUSED_PIN // 2
-#define SOC_GPIO_PIN_ELRS_PIXEL 8
-#define SOC_GPIO_PIN_ELRS_BUTTON 9
-#define SOC_GPIO_PIN_ELRS_ANT_SW 10 // XR3 only
-#define SOC_GPIO_PIN_ELRS_BATTERY 0 // NC
+    #define SOC_GPIO_PIN_LED 8
+#elif (HW_CUSTOM_LR2021)
+    #define SOC_GPIO_PIN_UART_PASS_RX SOC_GPIO_PIN_NOT_CONNECTED
+    #define SOC_GPIO_PIN_UART_PASS_TX SOC_GPIO_PIN_NOT_CONNECTED
+
+    #define SOC_GPIO_PIN_UART_FC_RX 21
+    #define SOC_GPIO_PIN_UART_FC_TX 20
+
+    // SPI
+    #define SOC_GPIO_PIN_RADIO_MOSI 6
+    #define SOC_GPIO_PIN_RADIO_MISO 5
+    #define SOC_GPIO_PIN_RADIO_SCK 4
+    #define SOC_GPIO_PIN_RADIO_SS 7
+
+    #define SOC_GPIO_PIN_RADIO_BUSY 3
+    #define SOC_GPIO_PIN_RADIO_RST 2
+    #define SOC_GPIO_PIN_RADIO_DIO9 1
+
+    #define SOC_GPIO_PIN_LED 8
 #endif
+
 
 #define RADIO_MAX_PACKET_SIZE 64 // this should be enough for fanet(15) and falarm((24paylod+2crc)*2)
 #define RADIO_QUEUE_SIZE 16

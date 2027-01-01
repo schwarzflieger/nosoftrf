@@ -1,4 +1,5 @@
-- check transmit power levels (if LOW is selected is it really 2dBm? Same for FULL which is 13dBm)
+- upgrade to the radiolib version after 8.0.0 (a few bugs should be fixed)
+- maybe tune setRxBoostedGainMode parameter and also check setReceiverGain(10) paramter for best ads-b reception
 
 - make these defines as setting in the portal:
   #define TRACK_THIS_VEHICLE_ONLINE 0      // set this to 1 to enable online tracking

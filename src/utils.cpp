@@ -56,6 +56,50 @@ const uint8_t ManchesterEncodeLut[0x10] =  // lookup table for 4-bit nibbles for
    0x55  // hex: F, bin: 1111, manch: 01010101
 };
 
+static const uint16_t atan_table[101] = {
+       0,   57,  115,  172,  229,  286,  343,  400,  457,  514,
+     571,  628,  684,  741,  797,  853,  909,  965, 1020, 1076,
+    1131, 1186, 1241, 1295, 1350, 1404, 1457, 1511, 1564, 1617,
+    1670, 1722, 1774, 1826, 1878, 1929, 1980, 2030, 2081, 2131,
+    2180, 2229, 2278, 2327, 2375, 2423, 2470, 2517, 2564, 2610,
+    2657, 2702, 2747, 2792, 2837, 2881, 2925, 2968, 3011, 3054,
+    3096, 3138, 3180, 3221, 3262, 3302, 3342, 3382, 3422, 3461,
+    3499, 3537, 3575, 3613, 3650, 3687, 3723, 3760, 3795, 3831,
+    3866, 3901, 3935, 3969, 4003, 4036, 4070, 4102, 4135, 4167,
+    4199, 4230, 4261, 4292, 4323, 4353, 4383, 4413, 4442, 4471,
+    4500
+};
+
+static uint16_t atan2_cdeg(int64_t y, int64_t x)
+{
+    if (x == 0 && y == 0)
+        return UINT16_MAX;
+
+    uint64_t ax = (x < 0) ? -x : x;
+    uint64_t ay = (y < 0) ? -y : y;
+
+    uint16_t angle;
+
+    if (ax >= ay)
+    {
+        uint32_t index = (uint32_t)(ay * 100u / ax);
+        angle = atan_table[index];
+    }
+    else
+    {
+        uint32_t index = (uint32_t)(ax * 100u / ay);
+        angle = 9000u - atan_table[index];
+    }
+
+    if (x < 0)
+        angle = 18000u - angle;
+
+    if (y < 0)
+        angle = 36000u - angle;
+
+    return (angle == 36000u) ? 0u : angle;
+}
+
 
 static const int16_t cos_table[91] = {
     10000, 9998, 9994, 9986, 9976, 9962, 9945, 9925, 9903, 9877,
@@ -195,7 +239,14 @@ uint32_t Utils::isqrt64(uint64_t n)
 }
 
 /*
- * Returns 3D distance in millimeters
+ * @brief Returns 3D distance in millimeters
+ * @param lat1 Latitude of point 1 in degrees * 1e7
+ * @param lon1 Longitude of point 1 in degrees * 1e7
+ * @param alt1 Altitude of point 1 in millimeters
+ * @param lat2 Latitude of point 2 in degrees * 1e7
+ * @param lon2 Longitude of point 2 in degrees * 1e7
+ * @param alt2 Altitude of point 2 in millimeters
+ * @return Distance in millimeters
  */
 uint32_t Utils::gpsDistance_mm(int32_t lat1, int32_t lon1, int32_t alt1,
                                int32_t lat2, int32_t lon2, int32_t alt2)
@@ -224,6 +275,33 @@ uint32_t Utils::gpsDistance_mm(int32_t lat1, int32_t lon1, int32_t alt1,
         (uint64_t)(dz * dz);
 
     return isqrt64(dist2);
+}
+
+/*
+ * @brief Calculate bearing in centidegrees (0..35999) from point 1 to point 2.
+ * @param lat1 Latitude of point 1 in degrees * 1e7
+ * @param lon1 Longitude of point 1 in degrees * 1e7
+ * @param lat2 Latitude of point 2 in degrees * 1e7
+ * @param lon2 Longitude of point 2 in degrees * 1e7
+ * @return Bearing in centidegrees (0..35999), or UINT16_MAX if points are identical.
+ */
+uint16_t Utils::bearing_cdeg(int32_t lat1, int32_t lon1, int32_t lat2, int32_t lon2)
+{
+    const int32_t dlat = lat2 - lat1;
+    const int32_t dlon = lon2 - lon1;
+
+    if (dlat == 0 && dlon == 0)
+        return UINT16_MAX;
+
+    const int32_t latMid =
+        (int32_t)(((int64_t)lat1 + lat2) / 20000000LL);
+
+    const int16_t cosLat = cos_deg(latMid);
+
+    const int64_t north = dlat;
+    const int64_t east = (int64_t)dlon * cosLat / 10000;
+
+    return atan2_cdeg(east, north);
 }
 
 uint64_t Utils::getCurrentTime_us()
@@ -271,7 +349,7 @@ int Utils::lookupGeoidSeparation_e7(int32_t lat_e7, int32_t lon_e7)
 // DeWhitening (with table)
 // Error nibbles in the table are ignored
 // ----------------------------------------------------------
-bool Utils::manchesterDecode(const uint8_t* in, size_t in_len, uint8_t* out, size_t& out_len)
+bool Utils::manchesterDecode(const uint8_t* in, size_t in_len, uint8_t* out, size_t& out_len, bool invert)
 {
     if (in_len < 2 || (in_len % 2) != 0) return false;
 
@@ -288,13 +366,17 @@ bool Utils::manchesterDecode(const uint8_t* in, size_t in_len, uint8_t* out, siz
         uint8_t val1 = ManchesterDecodeLut[hi] & 0x0F;
         uint8_t val2 = ManchesterDecodeLut[lo] & 0x0F;
 
+        if (invert) {
+            val1 ^= 0x0F;
+            val2 ^= 0x0F;
+        }
         out[j++] = (val1 << 4) | val2;
     }
 
     return true;
 }
 
-bool Utils::manchesterEncode(const uint8_t* in, size_t in_len, uint8_t* out, size_t& out_len)
+bool Utils::manchesterEncode(const uint8_t* in, size_t in_len, uint8_t* out, size_t& out_len, bool invert)
 {
     if (!in || !out || in_len == 0) return false;
 
@@ -313,6 +395,10 @@ bool Utils::manchesterEncode(const uint8_t* in, size_t in_len, uint8_t* out, siz
         uint8_t enc_hi = ManchesterEncodeLut[hi_nibble];
         uint8_t enc_lo = ManchesterEncodeLut[lo_nibble];
 
+        if (invert) {
+            enc_hi ^= 0xFF;
+            enc_lo ^= 0xFF;
+        }
         out[j++] = enc_hi;
         out[j++] = enc_lo;
     }
@@ -367,6 +453,44 @@ void Utils::xxtea(uint32_t *v, int8_t n, const uint32_t key[4])
     }
 }
 
+// ============================================================
+// ADS-L and ADS-B CRC-24
+// Polynomial: 0xFFFA0480
+// Initial value: 0
+// CRC bytes are stored MSB first (big-endian).
+// ============================================================
+uint32_t Utils::ads_crc24(const uint8_t* data, uint8_t len)
+{
+    const uint32_t poly = 0xFFFA0480UL;
+    uint32_t crc = 0;
+
+    for (uint8_t i = 0; i < len; ++i)
+    {
+        crc |= data[i];
+
+        for (uint8_t bit = 0; bit < 8; ++bit)
+        {
+            if (crc & 0x80000000UL)
+                crc ^= poly;
+
+            crc <<= 1;
+        }
+    }
+
+    // Append three zero padding bytes.
+    for (uint8_t i = 0; i < 3; ++i)
+    {
+        for (uint8_t bit = 0; bit < 8; ++bit)
+        {
+            if (crc & 0x80000000UL)
+                crc ^= poly;
+
+            crc <<= 1;
+        }
+    }
+
+    return crc >> 8;
+}
 
 
 // test code for gpsDistance_mm

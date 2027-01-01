@@ -1,42 +1,59 @@
 # What it is
-A drop-in replacement for the SoftRF firmware for the Radiomaster XR1 receiver
+A drop-in replacement for the `SoftRF` firmware for the Radiomaster XR1 receiver and other supported hardware (see [Custom DIY HW using Semtech LR2021 radio](#custom-diy-hw-using-semtech-lr2021-radio))
 
 # Why?
-Due to architectural limitations, SoftRF cannot handle load well in congested
+Due to architectural limitations, `SoftRF` cannot handle load well in congested
 radio environments. If, for example, more than 10 devices are transmitting
 simultaneously, it will start dropping frames. While attempting to fix some issues in
-SoftRF, I realized it contains numerous bugs and design flaws — essentially, it’s FUBAR
+`SoftRF`, I realized it contains numerous bugs and design flaws — essentially, it’s FUBAR
 
-# What protocols does NoSoftRF support?
-Currently, only FANET and FLARM are supported, as these are the protocols actively used in my region.
+# What protocols does `NoSoftRF` support?
+FANET, FLARM, ADS-L, ADS-B.
 
 # What regions are supported?
-Only EU at the moment (868.2 MHz for FANET and 868.2 MHz for FLARM). However,
-multi-region support should be straightforward to add.
+multi-region support is implemented
 
 # Is there frequency hopping for FLARM?
-No, not yet. The frequency is fixed at 868.2 MHz. To avoid interference with the crowded
-868.2 MHz used by FANET, a frequency-slot switching mechanism should be implemented.
-In the EU, only two frequency slots are available: 868.2 MHz and 868.4 MHz. The firmware
-should ideally switch between these slots to transmit and listen. Until this mechanism is
-implemented, 868.2 MHz is used, as SoftRF also uses this frequency on the XR1.
+Yes
 
-# What's the main difference from SoftRF
-`NoSoftRF` is stateless. Upon receiving a radio packet it is simply converted to MAVLink/MSP
+# Web Portal to change setting
+After start `NoSoftRF` opens an Access Point. Connect to it and go to `192.168.1.1` to open the portal:
+
+<p align="left">
+  <a href="images/nosoftrf.web.portal.png" target="_blank">
+    <img src="images/nosoftrf.web.portal.png">
+  </a>
+</p>
+
+
+# What's the main differences from `SoftRF`
+- `NoSoftRF` is stateless. Upon receiving a radio packet it is simply converted to MAVLink/MSP
 and sent over UART. This allows an "unlimited" number of planes to be received and handled.
-There's a `VehicleCache` used for vertical speed calculation though. It's size is
-defined by the `VEHICLE_CACHE_SIZE` preprocessor macro (default 64). If the cache is full,
-vertical speed is reported as 0.
-Since packets are sent over UART immediately upon reception, there are no UART-blocking
-issues like in SoftRF. To further reduce the chance of blocking, RX and TX buffers are
+There's a [VehicleCache](#VehicleCache) used for speed, vertical speed and
+course over the ground calculations though.
+- Since packets are sent over UART immediately upon reception, there are no UART-blocking
+issues like in `SoftRF`. To further reduce the chance of blocking, RX and TX buffers are
 set to 512 bytes, and the communication speed is set by default to 115200 baud.
-
-Transmission begins only after at least one `mavlink_gps_raw_int_t` packet is received and
+- Transmission begins only after at least one `mavlink_gps_raw_int_t` packet is received and
 a 3D GPS fix is confirmed.
+- `NoSoftRF` supports UART passthrough if more then one hardware UART present.
+- `NoSoftRF` supports LBT because it is required by some protocols (FANET, ADS-L).
+- `NoSoftRF` has only one dependency unlike `SoftRF` that has shit load of dependencies
+   and also requires specific framework versions otherwise the firware won't fit into flash
+
+# VehicleCache
+`VehicleCache` used for speed, vertical speed and course over the ground calculations.
+It's size is defined by the `VEHICLE_CACHE_SIZE` preprocessor macro (default 64).
+If the cache is full, the oldest entry is reused. Additionally the cache is cleaned up
+periodically to remove outdated entries.
+The idea is that not every protocol codec can provide speed, vertical speed and
+course over the ground. A codec shall provide at least lat, lon, and altitude then the
+rest can be calculated in the `VehicleCache`. It only calculates specific value
+if codec marks it as invalid.
 
 # Why `FALARM` used instead of `FLARM`?
 Due to legal considerations. `FLARM` is a registered trademark, and its use may require
-permission. SoftRF refers to it as `Legacy`
+permission. `SoftRF` refers to it as `Legacy`
 
 # Is it legal to transmit `FLARM` packets?
 No, not if you want to operate legally. `FLARM` devices do not require registration or
@@ -50,7 +67,7 @@ it cannot be ruled out.
 That said, we recommend operating within legal limits.
 Note: Receiving and decoding FLARM packets, on the other hand, is perfectly legal.
 
-# Can real `FLARM` devices properly receive NoSoftRF `FALARM` packets?
+# Can real `FLARM` devices properly receive `NoSoftRF` `FALARM` packets?
 No idea. Of course, I have not attempted to transmit `FLARM` packets using `NoSoftRF`.
 
 # Is transmitting/receiving `FANET` packet legal?
@@ -78,6 +95,8 @@ Note: It's unknown if `MSP` related changes will ever be pulled into `iNav`, so 
 include the diff if you need that. Becuase without these changes `MSP` won't work.
 
 # Why speedfilter in VehicleCache?
+Note: as of release 3.0.0 speed filter functionality is removed but I could add it later.
+
 The `FLARM` codec uses timestamps to encode and decode packets. If the timestamps
 on the transmitter and receiver sides are not equal, the decoded data will be invalid.
 
@@ -111,11 +130,73 @@ to show planes on a map (map is blured intentionally):
 If a client is connected, Wi-Fi AP will never switch off. Disconnect all clients from
 the AP and it will switch off after configured time out.
 
-# Updating the firmware
-NoSoftRF starts a web portal for changing settings and flashing firmware OTA. If SoftRF
-or NoSoftRF is already installed, the new firmware can be uploaded via its web page (use firmware.bin).
+# Custom DIY HW using Semtech LR2021 radio
+To allow ADS-B reception additionally the LR2021 from Semtech could be used. The following cheap components could be
+acquired and soldered together according to the provided schematics below:
 
-If OTA fails or bricks the XR1, see the [Flashing](#flashing) section.
+- Any `ESP32-C3` development board (~2.5 Eur)
+- Ebyte `E80-900M2212S` (~7.5 Eur)
+
+As the `ESP32-C3` development board I used this one:
+
+<a href="images/ESP32-C3-Plus-Mini-1-SuperMini.jpg.webp" target="_blank">
+  <img src="images/ESP32-C3-Plus-Mini-1-SuperMini.jpg.webp" width="600">
+</a>
+
+
+Solder the `E80-900M2212S` module to the `ESP32-C3` using the follwong schematics as it
+is suggested in the module's datasheet:
+
+<a href="images/e80-900M2212S.schematics.png" target="_blank">
+  <img src="images/e80-900M2212S.schematics.png" width="600">
+</a>
+
+
+Note: no need for any additional components, just wire them together
+
+Note: `E80-900M2212S` needs 3v3 to operate! Power it using 5V and you'll kill it
+
+
+The following table maps the modules signals and ESP32-C3 GPIOs:
+
+| Signal | ESP32-C3 GPIO |
+|:-------|:--------------|
+| MISO   | GPIO5         |
+| MOSI   | GPIO6         |
+| SCK    | GPIO4         |
+| SS     | GPIO7         |
+| BUSY   | GPIO3         |
+| DIO9   | GPIO1         |
+| RESET  | GPIO2         |
+| RX     | GPIO21        |
+| TX     | GPIO20        |
+
+
+Here is the resulting HW:
+
+<p align="left">
+  <a href="images/custom_hw_1.jpg" target="_blank">
+    <img src="images/custom_hw_1.jpg" width="35%">
+  </a>
+  <a href="images/custom_hw_2.jpg" target="_blank">
+    <img src="images/custom_hw_2.jpg" width="35%">
+  </a>
+</p>
+
+The antenna on the picture is a spring antenna (Kugelschreibtenna) tuned to 1090 MHz but I would
+recommend to get similar dipole antenna that `Radiomaster XR1` uses and shorten it for 1090 MHz.
+
+
+Select `custom_lr2021` in the Platformio's `Project Tasks` to build the firmware for this HW
+
+Note: this custom HW does not support UART passthrough. So it should be placed as the last module
+      in the daisy-chain.
+
+# Updating the firmware
+`NoSoftRF` starts a web portal for changing settings and flashing firmware OTA. If `SoftRF`
+or `NoSoftRF` is already installed, the new firmware can be uploaded via its web page (use firmware.bin).
+
+If OTA fails or bricks the XR1, see the [Flashing](#flashing) section below.
 In this case a USB-UART dongle is required, providing 3.3V RX/TX lines and a separate
 5V pin to power the XR1
 
@@ -142,7 +223,7 @@ Note2: boot_app0.bin is not generated but copied over by
        Default location on Linux is:
        `/home/${USER}/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin`
 
-# Tools needed to be installed first
+# Tools needed to be installed first to compile the project yourself
 1. Install Visual Studio Code
 2. Install PlatformIO IDE extension
 3. Open the project folder in VS Code
@@ -151,7 +232,9 @@ Note2: boot_app0.bin is not generated but copied over by
 6. (Optional) Upload using `pio run --target upload`
 
 # Links:
-https://mavlink.io/en/messages/common.html#ADSB_EMITTER_TYPE  
-https://github.com/3s1d/fanet-stm32/blob/master/Src/fanet/radio/protocol.txt
-
+- https://mavlink.io/en/messages/common.html#ADSB_EMITTER_TYPE
+- https://github.com/3s1d/fanet-stm32/blob/master/Src/fanet/radio/protocol.txt
+- https://blog.z2labs.io/article/plane-spotting-with-semtechs-lr2021-
+- https://hackmag.com/coding/ads-b-guide
+- https://globe.adsbexchange.com/
 

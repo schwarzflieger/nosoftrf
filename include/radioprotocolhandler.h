@@ -22,6 +22,7 @@ protected:
     int16_t setFrequency(uint32_t freqHz);
     void transmit();
     bool isCarrierDetected() const;
+    bool isCarrierDetected(int32_t dbAvobeNoiseFloor) const;
 protected:
     BaseRadio* _baseRadio = nullptr;
     FreqPlan _freqPlan;
