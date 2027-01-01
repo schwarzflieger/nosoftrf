@@ -2,11 +2,20 @@
 #include "epochtime.h"
 #include "globals.h"
 #include "portal.h"
-#include "ws2812.h"
-#include "lr1121radio.h"
+#if defined(RADIO_MODULE_LR1121)
+  #include "lr1121radio.h"
+#elif defined(RADIO_MODULE_LR2021)
+  #include "lr2021radio.h"
+#endif
+#if defined(HAS_RGB_LED)
+  #include "ws2812.h"
+#elif defined(HAS_PWM_LED)
+  #include "pwmled.h"
+#endif
 #include "fanetprotocolhandler.h"
 #include "falarmprotocolhandler.h"
 #include "adslprotocolhandler.h"
+#include "adsbprotocolhandler.h"
 #include "utils.h"
 #include "vehiclecache.h"
 #include "radioprotocolhandlermanager.h"
@@ -21,16 +30,34 @@
 
 
 /* ===================== GLOBALS ===================== */
-#if defined(HW_RADIOMASTER_XR1)
-WS2812<1> led(SOC_GPIO_PIN_ELRS_PIXEL);
+RadioModulePins radioPins = {
+    .nss   = SOC_GPIO_PIN_RADIO_SS,
+    .dio1  = SOC_GPIO_PIN_RADIO_DIO9,
+    .reset = SOC_GPIO_PIN_RADIO_RST,
+    .busy  = SOC_GPIO_PIN_RADIO_BUSY,
+    .sck   = SOC_GPIO_PIN_RADIO_SCK,
+    .miso  = SOC_GPIO_PIN_RADIO_MISO,
+    .mosi  = SOC_GPIO_PIN_RADIO_MOSI
+};
 
-LR1121Radio radio(SOC_GPIO_PIN_ELRS_SS, SOC_GPIO_PIN_ELRS_DIO9,
-                  SOC_GPIO_PIN_ELRS_RST, SOC_GPIO_PIN_ELRS_BUSY);
+#if defined(RADIO_MODULE_LR1121)
+  LR1121Radio radio(radioPins);
+#elif defined(RADIO_MODULE_LR2021)
+  LR2021Radio radio(radioPins);
+#else
+  #error "Unknown hardware target"
+#endif
+
+#if defined(HAS_RGB_LED)
+  WS2812<1> led(SOC_GPIO_PIN_LED);
+#elif defined(HAS_PWM_LED)
+  PwmLed led(SOC_GPIO_PIN_LED);
 #endif
 
 FalarmProtocolHandler falarmHandler;
 FanetProtocolHandler  fanetHandler;
 AdslProtocolHandler   adslHandler;
+AdsbProtocolHandler   adsbHandler;
 
 // Global data structures defined in globals.h
 BasicVehicle g_thisVehicle;
@@ -42,9 +69,9 @@ TxPower g_txPower = TxPower::TX_POWER_OFF;
 CommunicationProtocol communicationProtocol = CommunicationProtocol::COM_MAVLINK;
 
 /* ==================== LOCAL FUNCTIONS =================== */
-static void sendMavlink(const BasicVehicle& pkt)
+static void sendMavlink(const BasicVehicle& inpkt)
 {
-    if (!pkt.valid) return;
+    if (!inpkt.valid) return;
 
 #if 0
 typedef struct __mavlink_adsb_vehicle_t {
@@ -63,6 +90,10 @@ typedef struct __mavlink_adsb_vehicle_t {
  uint8_t tslc; /*< [s] Time since last communication in seconds*/
 } mavlink_adsb_vehicle_t;
 #endif
+    BasicVehicle pkt = inpkt;
+    uint16_t flags = VehicleCache::updateVehicleCache(pkt);
+    if (flags == 0)
+        return;
 
     mavlink_adsb_vehicle_t vehicle;
     vehicle.ICAO_address = pkt.address;
@@ -72,17 +103,17 @@ typedef struct __mavlink_adsb_vehicle_t {
     auto* codec = handler ? handler->getRadioCodec() : nullptr;
     prefix = codec ? codec->getAddressPrefix() : prefix;
     snprintf(vehicle.callsign, sizeof(vehicle.callsign), "%s%06X", prefix,  vehicle.ICAO_address);
-//    snprintf(vehicle.callsign, sizeof(vehicle.callsign), "%s%06X", RadioCodecManager::getAddressPrefix(pkt.radioMode),  vehicle.ICAO_address);
+
     vehicle.lat          = pkt.lat;
     vehicle.lon          = pkt.lon;
     vehicle.altitude     = pkt.alt;
     vehicle.heading      = pkt.cog;
     vehicle.hor_velocity = pkt.vel;
+    vehicle.ver_velocity = pkt.climb;
     vehicle.squawk       = 7000;
     vehicle.emitter_type = pkt.aircraft_type;
     vehicle.altitude_type= 0; // TODO: 0=unknown, 1=pressure, 2=geometric. Should I set it to 2?
-    vehicle.flags  = ADSB_FLAGS_VALID_ALTITUDE | ADSB_FLAGS_VALID_COORDS | ADSB_FLAGS_VALID_HEADING;
-    vehicle.flags |= ADSB_FLAGS_VALID_VELOCITY | ADSB_FLAGS_VALID_CALLSIGN | ADSB_FLAGS_VALID_SQUAWK;
+    vehicle.flags  = flags | ADSB_FLAGS_VALID_CALLSIGN | ADSB_FLAGS_VALID_SQUAWK;
     vehicle.tslc = 0u;  // as we report it immediately, time since last communication is 0
 
     msp_adsb_vehicle_t vehicleMsp;
@@ -94,48 +125,24 @@ typedef struct __mavlink_adsb_vehicle_t {
     vehicleMsp.altitude     = pkt.alt;
     vehicleMsp.heading      = pkt.cog;
     vehicleMsp.hor_velocity = pkt.vel;
+    vehicleMsp.ver_velocity = pkt.climb;
     vehicleMsp.squawk       = 7000;
     vehicleMsp.emitter_type = pkt.aircraft_type;
     vehicleMsp.altitude_type= 0; // TODO: 0=unknown, 1=pressure, 2=geometric. Should I set it to 2?
-    vehicleMsp.flags  = ADSB_FLAGS_VALID_ALTITUDE | ADSB_FLAGS_VALID_COORDS | ADSB_FLAGS_VALID_HEADING;
-    vehicleMsp.flags |= ADSB_FLAGS_VALID_VELOCITY | ADSB_FLAGS_VALID_CALLSIGN | ADSB_FLAGS_VALID_SQUAWK;
+    vehicleMsp.flags  = flags | ADSB_FLAGS_VALID_CALLSIGN | ADSB_FLAGS_VALID_SQUAWK;
     vehicleMsp.tslc = 0u;  // as we report it immediately, time since last communication is 0
 
-    VehicleCacheEntry cacheEntry = {
-        .icao = pkt.address,
-        .lat = pkt.lat,
-        .lon = pkt.lon,
-        .last_seen = pkt.time_usec,
-        .altitude = pkt.alt,
-        .vert_speed = 0
-    };
-
-    VehicleCacheEntry* cacheVehicle = VehicleCache::updateVehicleCache(cacheEntry);
-    if (cacheVehicle) {
-        vehicle.ver_velocity = cacheVehicle->vert_speed;
-        vehicle.flags |=  ADSB_FLAGS_VERTICAL_VELOCITY_VALID;
-        vehicleMsp.ver_velocity = cacheVehicle->vert_speed;
-        vehicleMsp.flags |=  ADSB_FLAGS_VERTICAL_VELOCITY_VALID;
+    if (communicationProtocol == CommunicationProtocol::COM_MSP) {
+        msp_message_t msg;
+        uint8_t buf[MSP_MAX_PAYLOAD];
+        msp_msg_adsb_vehicle_encode(&msg, &vehicleMsp);
+        Serial.write(buf, msp_msg_to_send_buffer(buf, &msg));
     }
-#ifndef ENABLE_SPEED_FILTER
-    cacheVehicle->wrong_speed_counter = 0u;
-#endif
-    if (cacheVehicle && cacheVehicle->wrong_speed_counter == 0u) {
-        if (communicationProtocol == CommunicationProtocol::COM_MSP) {
-            msp_message_t msg;
-            uint8_t buf[MSP_MAX_PAYLOAD];
-            msp_msg_adsb_vehicle_encode(&msg, &vehicleMsp);
-            Serial.write(buf, msp_msg_to_send_buffer(buf, &msg));
-        }
-        else if (communicationProtocol == CommunicationProtocol::COM_MAVLINK) {
-            mavlink_message_t msg;
-            uint8_t buf[MAVLINK_MAX_PACKET_LEN];
-            mavlink_msg_adsb_vehicle_encode(MAVLINK_SYS_ID, MAVLINK_COMP_ID, &msg, &vehicle);
-            Serial.write(buf, mavlink_msg_to_send_buffer(buf, &msg));
-        }
-    }
-    else if (cacheVehicle) {
-        g_radioStatistics.speedFiltered++;
+    else if (communicationProtocol == CommunicationProtocol::COM_MAVLINK) {
+        mavlink_message_t msg;
+        uint8_t buf[MAVLINK_MAX_PACKET_LEN];
+        mavlink_msg_adsb_vehicle_encode(MAVLINK_SYS_ID, MAVLINK_COMP_ID, &msg, &vehicle);
+        Serial.write(buf, mavlink_msg_to_send_buffer(buf, &msg));
     }
 }
 
@@ -307,7 +314,7 @@ void checkIfCoordsAreValid()
 
 void updateLed()
 {
-#if defined(HW_RADIOMASTER_XR1)
+#if defined(HAS_RGB_LED)
   static uint16_t hue = 0u;
   static unsigned long lastLedUpdate = 0u;
 
@@ -320,6 +327,22 @@ void updateLed()
 
       hue += 1;
       if (hue >= 360) hue = 0;
+  }
+#elif defined(HAS_PWM_LED)
+  static unsigned long lastLedUpdate = 0u;
+  static uint8_t brightness = 0u;
+  static bool doUp = true;
+
+  uint32_t now = micros();
+  if (now - lastLedUpdate >= 2000) {
+      lastLedUpdate = now;
+      if (doUp) brightness+= 1;
+      else brightness-= 1;
+
+      if (brightness == 255) doUp = false;
+      else if (brightness == 0) doUp = true;
+
+      led.setBrightness((uint16_t)brightness);
   }
 #endif
 }
@@ -341,19 +364,25 @@ void setup()
   int16_t region = g_prefs.getChar("region", 0); // Default/EU by default if not yet stored
   g_prefs.end();
 
+#if !defined(ARDUINO_USB_MODE)
   Serial.end();
   Serial.setTxBufferSize(512);
   Serial.setRxBufferSize(512);
-  Serial.begin(uartSpeed, SERIAL_8N1, SOC_GPIO_PIN_ELRS_MAV_RX, SOC_GPIO_PIN_ELRS_MAV_TX);
+  Serial.begin(uartSpeed, SERIAL_8N1, SOC_GPIO_PIN_UART_FC_RX, SOC_GPIO_PIN_UART_FC_TX);      // towards FC
+#else
+  Serial.begin(uartSpeed);
+#endif
 
+#if (SOC_GPIO_PIN_UART_PASS_RX != SOC_GPIO_PIN_NOT_CONNECTED) && (SOC_GPIO_PIN_UART_PASS_TX != SOC_GPIO_PIN_NOT_CONNECTED)
   Serial1.end();
   Serial1.setTxBufferSize(512);
   Serial1.setRxBufferSize(512);
-  Serial1.begin(uartSpeed, SERIAL_8N1, SOC_GPIO_PIN_ELRS_CONS_RX, SOC_GPIO_PIN_ELRS_CONS_TX);
+  Serial1.begin(uartSpeed, SERIAL_8N1, SOC_GPIO_PIN_UART_PASS_RX, SOC_GPIO_PIN_UART_PASS_TX); // towards passthrough device
+#endif
 
   Utils::printSystemInfo();
 
-#if defined(HW_RADIOMASTER_XR1)
+#if defined(HAS_RGB_LED) || defined(HAS_PWM_LED)
   led.begin();
   led.setBrightness(128);
 #endif
@@ -369,6 +398,7 @@ void setup()
   RadioProtocolHandlerManager::registerHandler(RadioMode::FANET,  &fanetHandler);
   RadioProtocolHandlerManager::registerHandler(RadioMode::FALARM, &falarmHandler);
   RadioProtocolHandlerManager::registerHandler(RadioMode::ADSL,   &adslHandler);
+  RadioProtocolHandlerManager::registerHandler(RadioMode::ADSB,   &adsbHandler);
 
   if (radioProto <  (int8_t)RadioMode::FANET ||
       radioProto >= (int8_t)RadioMode::RADIO_MODES_NUMBER)

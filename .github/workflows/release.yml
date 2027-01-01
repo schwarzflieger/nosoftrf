@@ -34,17 +34,30 @@ jobs:
       - name: Install PlatformIO
         run: pip install platformio
 
-      - name: Build firmware
-        run: pio run -e radiomaster_xr1
+      - name: Build firmware targets
+        run: |
+          pio run -e radiomaster_xr1
+          pio run -e custom_lr2021
 
-      - name: Create firmware package
+      - name: Create firmware packages
         run: |
           mkdir release
 
-          cp .pio/build/radiomaster_xr1/firmware.bin release/
-          cp .pio/build/radiomaster_xr1/boot_app0.bin release/
-          cp .pio/build/radiomaster_xr1/bootloader.bin release/
-          cp .pio/build/radiomaster_xr1/partitions.bin release/
+          for env in radiomaster_xr1 custom_lr2021; do
+            BUILD_DIR=".pio/build/$env"
+
+            cp "$BUILD_DIR/firmware.bin" \
+               "release/${env}-firmware.bin"
+
+            cp "$BUILD_DIR/boot_app0.bin" \
+               "release/${env}-boot_app0.bin"
+
+            cp "$BUILD_DIR/bootloader.bin" \
+               "release/${env}-bootloader.bin"
+
+            cp "$BUILD_DIR/partitions.bin" \
+               "release/${env}-partitions.bin"
+          done
 
       - name: Generate checksums
         run: |
@@ -55,9 +68,5 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            release/firmware.bin
-            release/boot_app0.bin
-            release/bootloader.bin
-            release/partitions.bin
-            release/SHA256SUMS.txt
+            release/*
           generate_release_notes: true

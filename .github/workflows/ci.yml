@@ -11,6 +11,13 @@ jobs:
   build:
     runs-on: ubuntu-latest
 
+    strategy:
+      fail-fast: false
+      matrix:
+        environment:
+          - radiomaster_xr1
+          - custom_lr2021
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -34,15 +41,15 @@ jobs:
         run: pip install platformio
 
       - name: Build firmware
-        run: pio run -e radiomaster_xr1
+        run: pio run -e ${{ matrix.environment }}
 
       - name: Upload firmware artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: esp32c3-firmware
+          name: firmware-${{ matrix.environment }}
           retention-days: 7
           path: |
-            .pio/build/radiomaster_xr1/firmware.bin
-            .pio/build/radiomaster_xr1/boot_app0.bin
-            .pio/build/radiomaster_xr1/partitions.bin
-            .pio/build/radiomaster_xr1/bootloader.bin
+            .pio/build/${{ matrix.environment }}/firmware.bin
+            .pio/build/${{ matrix.environment }}/boot_app0.bin
+            .pio/build/${{ matrix.environment }}/partitions.bin
+            .pio/build/${{ matrix.environment }}/bootloader.bin

@@ -505,6 +505,9 @@ bool FalarmCodec::decode_v6(uint8_t* buf, BasicVehicle& out)
 
         out.cog = (uint16_t)cdeg;
     }
+    else {
+        out.cog = UINT16_MAX; // unknown course
+    }
 
     uint32_t w =   (uint32_t)buf[4] |
                    (uint32_t)buf[5] << 8 |

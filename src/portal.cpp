@@ -79,6 +79,29 @@ public:
         }
     }
 
+    void print(float value, int precision = 2)
+    {
+        char temp[48];
+
+        precision = constrain(precision, 0, 9);
+#if 0
+        if (isnan(value)) {
+            print("nan");
+            return;
+        }
+
+        if (isinf(value)) {
+            print(value < 0 ? "-inf" : "inf");
+            return;
+        }
+#endif
+        int len = snprintf(temp, sizeof(temp), "%.*f", precision, (double)value);
+
+        if (len > 0 && (size_t)len < sizeof(temp)) {
+            write(temp, (size_t)len);
+        }
+    }
+
     void printHex(uint32_t value, uint8_t digits = 0)
     {
         static const char hex[] = "0123456789abcdef";
@@ -218,7 +241,11 @@ static void sendHtmlSettings(HtmlWriter& html)
     html.print("<option value='2'");
     if (radioProto == (int8_t)RadioMode::ADSL) html.print(" selected");
     html.println(">ADSL</option>");
-
+#ifdef RADIO_MODULE_LR2021
+    html.print("<option value='3'");
+    if (radioProto == (int8_t)RadioMode::ADSB) html.print(" selected");
+    html.println(">ADSB</option>");
+#endif
     html.println("</select><br/>");
 
     // Transmit power
@@ -460,6 +487,7 @@ static void sendHtmlStatistics(HtmlWriter& html)
 
     html.print("Radio Noise Floor: ");
     html.print((int32_t)(g_radioStatistics.radioNoiseFloor / 256));
+    //html.print((float)g_radioStatistics.radioNoiseFloor / 256.0f, 1);
     html.println("<br/>");
 }
 
@@ -631,10 +659,11 @@ static void startPortal() {
     WiFi.softAPConfig(local_ip, gateway, subnet);
 
     WiFi.softAP(buffer);
-    server.on("/", handleRoot);
+    server.on("/", HTTP_GET, handleRoot);
     server.on("/save", HTTP_POST, handleSave);
     server.on("/update", HTTP_POST, handleUpdateFinish, handleUpdateUpload);
-    server.on("/wifi_off", handleWiFiOff);
+    server.on("/wifi_off", HTTP_GET, handleWiFiOff);
+    server.on("/favicon.ico", HTTP_GET, []() {server.send(204);});
     server.begin();
 
     g_prefs.begin("settings", true);

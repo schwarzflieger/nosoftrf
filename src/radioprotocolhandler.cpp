@@ -12,10 +12,10 @@ int16_t RadioProtocolHandler::setFrequency(uint32_t freqHz)
     return -1; /* Error unknown */
 }
 
-bool RadioProtocolHandler::isCarrierDetected() const
+bool RadioProtocolHandler::isCarrierDetected(int32_t dbAvobeNoiseFloor) const
 {
     if (_baseRadio)
-        return _baseRadio->isCarrierDetected();
+        return _baseRadio->isCarrierDetected(dbAvobeNoiseFloor);
 
     return false;
 }
@@ -35,6 +35,9 @@ void RadioProtocolHandler::begin(uint8_t freqPlan, BaseRadio* baseRadio)
       case RadioMode::ADSL:
           radioProtocol = RF_PROTOCOL_ADSL_860;
           break;
+      case RadioMode::ADSB:
+          radioProtocol = RF_PROTOCOL_ADSB_1090;
+          break;
       default:
           radioProtocol = RF_PROTOCOL_NONE;
           break;
@@ -43,7 +46,7 @@ void RadioProtocolHandler::begin(uint8_t freqPlan, BaseRadio* baseRadio)
 
    _baseRadio = baseRadio;
    if (_baseRadio != nullptr) {
-       _baseRadio->begin(getRadioMode(), _freqPlan.BaseFreq);
+       _baseRadio->begin(getRadioMode());
    }
    init();
 }

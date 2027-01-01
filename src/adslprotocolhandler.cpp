@@ -95,7 +95,7 @@ void AdslProtocolHandler::loop()
 
     case State::TRANSMITTING:
     {
-        const bool carrierDetected = isCarrierDetected();
+        const bool carrierDetected = isCarrierDetected(MIN_LBT_SIGNAL_LEVEL);
 
         // Refresh time in case carrier detection takes some time.
         nowMs = Utils::getCurrentTime_ms();
